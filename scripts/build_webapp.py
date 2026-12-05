@@ -1,5 +1,5 @@
-"""Build the deployable Mini App for static hosting (Netlify, Cloudflare Pages, Vercel, GitHub
-Pages, or your own nginx): rewrites webapp/ into webapp-dist/ with
+"""Build the deployable Mini App for static hosting (Netlify, Cloudflare Pages, Render, Vercel,
+GitHub Pages, or your own nginx): rewrites webapp/ into webapp-dist/ with
 
   * root-relative asset paths (a static host serves from its root, not from /static/),
   * static/config.js carrying window.API_BASE (the bot's public address) - a separate file,
@@ -30,20 +30,34 @@ SRC = os.path.join(ROOT, "webapp")
 OUT = os.path.join(ROOT, "webapp-dist")
 
 
-def netlify_guard(api_base):
-    """On Netlify's build machines (NETLIFY=true) refuse builds that would ship an app calling
-    itself: with no base at all, or a base equal to the site's own address, every API request
-    would hit the static host and die on the /index.html fallback. Local builds are untouched."""
-    if os.getenv("NETLIFY") != "true":
-        return
-    site = (os.getenv("URL") or os.getenv("DEPLOY_PRIME_URL") or "").rstrip("/")
-    if not api_base:
-        sys.exit("same-origin build on Netlify: the app would call the static site, not the bot.\n"
-                 "Set BOT_API_URL to the bot's public https address (Site settings -> Environment\n"
-                 "variables), then redeploy.")
-    if api_base == site:
-        sys.exit(f"BOT_API_URL is this Netlify site's own address ({site}); it must be the BOT's\n"
-                 "public https address - that is where the API the app calls lives.")
+def host_guard(api_base):
+    """Static hosts build this folder on their own machines, where a same-origin build ships an
+    app that calls the static site instead of the bot: with no base at all, or a base equal to
+    the site's own address, every API request dies on the /index.html fallback. Netlify and
+    Render both mark their build environment (NETLIFY=true / RENDER=true), so the deploy fails
+    with the fix instead of going live broken. Local builds are untouched."""
+    for host, flag, url_var in (("Netlify", "NETLIFY", "DEPLOY_PRIME_URL"),
+                                ("Render", "RENDER", "RENDER_EXTERNAL_URL")):
+        if os.getenv(flag) != "true":
+            continue
+        site = (os.getenv("URL") or os.getenv(url_var) or "").rstrip("/")
+        if not api_base:
+            sys.exit(f"same-origin build on {host}: the app would call the static site, not the bot.\n"
+                     "Set BOT_API_URL to the bot's public https address (Netlify: Site settings ->\n"
+                     "Environment variables; Render: the static site's Environment), then redeploy.")
+        if site and api_base == site:
+            sys.exit(f"BOT_API_URL is this {host} site's own address ({site}); it must be the BOT's\n"
+                     "public https address - that is where the API the app calls lives.")
+
+
+def csp_policy(api_base):
+    """The policy this build is served with: the bot's own CSP plus the API host, which only a
+    split deployment (static host + bot API) has to allow. One string feeds _headers and the
+    nginx / Vercel snippets in the README, so no host ends up shipping a different policy."""
+    return ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; "
+            f"connect-src 'self'{f' {api_base}' if api_base else ''}; img-src 'self' data:; "
+            "object-src 'none'; base-uri 'self'; "
+            "frame-ancestors https://web.telegram.org https://*.telegram.org; form-action 'none'")
 
 
 def headers_file(api_base):
@@ -55,10 +69,7 @@ def headers_file(api_base):
     no policy at all. Cache-Control stays off /* on purpose - a host that applies both /* and
     /static/* sends the two values joined (no-cache, public, max-age=3600) and caches then
     treat the asset as stale; hosts already revalidate HTML by default."""
-    csp = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; "
-           f"connect-src 'self'{f' {api_base}' if api_base else ''}; img-src 'self' data:; "
-           "object-src 'none'; base-uri 'self'; "
-           "frame-ancestors https://web.telegram.org https://*.telegram.org; form-action 'none'")
+    csp = csp_policy(api_base)
     return f"""\
 # every path is the app shell (see _redirects): the CSP has to cover all of them, not just /
 /*
@@ -77,6 +88,7 @@ REDIRECTS = """\
 
 def readme(api_base):
     host = "https://your-app.pages.dev"
+    csp = csp_policy(api_base)
     return f"""# vpsbot Mini App - static hosting build
 
 This folder is the Mini App ready for any static host. The API it calls
@@ -110,18 +122,97 @@ The `_headers` and `_redirects` files are already here and are picked up automat
 
 ## Vercel
 
-`vercel deploy --prebuilt` with this folder as the output, or point a project's
-output directory at `webapp-dist/`. (_headers/_redirects are ignored; Vercel's defaults
-are equivalent for a single-page app this small.)
+Point a project's output directory at `webapp-dist/`, or `vercel deploy --prebuilt` with it.
+Vercel ignores `_headers`/`_redirects`, so drop this `vercel.json` next to the folder's files:
+it carries the same policy and the same deep-link fallback the underscore files give the
+other hosts.
+
+```json
+{{
+  "rewrites": [{{ "source": "/(.*)", "destination": "/index.html" }}],
+  "headers": [
+    {{
+      "source": "/(.*)",
+      "headers": [{{ "key": "Content-Security-Policy", "value": "{csp}" }}]
+    }},
+    {{
+      "source": "/static/(.*)",
+      "headers": [{{ "key": "Cache-Control", "value": "public, max-age=3600" }}]
+    }}
+  ]
+}}
+```
+
+## Render (static site)
+
+Render serves static sites from its CDN and ignores `_headers`/`_redirects`, so the policy and
+the deep-link fallback come from the service's own settings. New -> Static Site -> this repo,
+then:
+
+    Build Command:      sh scripts/build_webapp.sh
+    Publish Directory:  webapp-dist
+    Environment:        BOT_API_URL = https://<your-bot>.onrender.com
+
+`build_webapp.sh` is POSIX shell and needs nothing installed - no python3, no pip - so it cannot
+fail on a build image that lacks an interpreter; it reads `BOT_API_URL` and bakes that address
+into the app. On Render's build machines a missing or self-pointing base fails the build rather
+than shipping an app that calls the CDN. (`python3 scripts/build_webapp.py` writes the same files
+plus this longer README; use it where python3 is present.) A build log that says
+`python3: not found` means the image has no interpreter - the shell build above is the fix and
+needs nothing else. Add the headers and the rewrite under Settings -> Headers / Redirects &
+Rewrites, or keep all of it in a Blueprint service block:
+
+```yaml
+services:
+  - type: web
+    runtime: static
+    name: vpsbot-app
+    buildCommand: sh scripts/build_webapp.sh   # POSIX shell: no python3 on the build image needed
+    staticPublishPath: ./webapp-dist
+    envVars:
+      - key: BOT_API_URL
+        sync: false                     # the bot's public https address, not this site's
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html        # every unknown path is the app shell
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "{csp}"
+      - path: /static/*
+        name: Cache-Control
+        value: public, max-age=3600
+```
+
+The repo's root `render.yaml` is the bot's blueprint and Render reads one blueprint per repo:
+paste this block into it (a second service) or configure the static site in the dashboard.
 
 ## Your own nginx (on the same or another VPS)
 
-    server {{
-        listen 443 ssl;
-        server_name app.example.com;
-        root /var/www/vpsbot-webapp;     # this folder
-        location / {{ try_files $uri /index.html; }}
+nginx ignores `_headers` too - paste this into the site's server block. The policy goes at
+server level (or into every `location`) because nginx only inherits `add_header` where a block
+adds none of its own; that keeps it on deep links such as `/queue`, not only on `/`.
+
+```nginx
+server {{
+    listen 443 ssl;
+    server_name app.example.com;
+    root /var/www/vpsbot-webapp;     # this folder
+    index index.html;
+
+    # identical to this build's _headers policy
+    add_header Content-Security-Policy "{csp}" always;
+
+    location / {{
+        try_files $uri /index.html;  # every unknown path is the app shell
     }}
+    location /static/ {{
+        expires 1h;                  # assets; expires sets Cache-Control without add_header
+        try_files $uri =404;
+    }}
+}}
+```
 
 ## After deploying
 
@@ -139,7 +230,7 @@ def build(api_base):
     api_base = (api_base or "").strip().rstrip("/")
     if api_base and not api_base.startswith("https://"):
         sys.exit(f"API base must be an https address (Telegram only opens https web apps): {api_base!r}")
-    netlify_guard(api_base)
+    host_guard(api_base)
     if os.path.isdir(OUT):
         shutil.rmtree(OUT)
     os.makedirs(os.path.join(OUT, "static"))

@@ -166,6 +166,14 @@ Heroku, Railway, …) give you one automatically; on a plain VPS put nginx or Ca
 Caddyfile is in [docs/DEPLOY.md](docs/DEPLOY.md#https-for-the-mini-app)). Uploads through the app are
 capped by `WEB_MAX_MB` (default 4096). Without `WEBAPP_URL` everything still works from the chat.
 
+The app does not have to live on the bot's box: `python scripts/build_webapp.py https://your-bot`
+produces a `webapp-dist/` folder for any static host (Render, Netlify, Cloudflare Pages, Vercel, your
+own nginx) while the bot stays on the VPS — then set `ALLOWED_ORIGINS` to the host's address.
+`sh scripts/build_webapp.sh https://your-bot` writes the same files with nothing but a POSIX shell,
+for build images without `python3` (Render's static builders) — a build log saying
+`python3: not found` is exactly the case for it. The step-by-step recipe, Render
+included, is in [docs/DEPLOY.md](docs/DEPLOY.md#hosting-the-mini-app-elsewhere).
+
 ## Big files: 2 GB, 4 GB and beyond
 
 Telegram's documented limit is 2 GB per file; **Premium accounts can upload up to 4 GB**, and the bot
@@ -360,7 +368,7 @@ healthcheck.py    Docker HEALTHCHECK helper
 Dockerfile, docker-compose.yml, render.yaml, heroku.yml, Procfile, deploy/vpsbot.service
 assets/           banner.svg (README), logo.jpg (bot avatar / app icon), banner.jpg (wide hero)
 tests/            18 check scripts run by pytest: local FTP + SSH servers, in-memory
-                  databases, 24 security + 22 big-file + 99 mini-app + 40 admin + 29 state checks
+                  databases, 24 security + 22 big-file + 111 mini-app + 40 admin + 29 state checks
 docs/             COMMANDS.md, CONFIG.md, DEPLOY.md, ARCHITECTURE.md
 ```
 

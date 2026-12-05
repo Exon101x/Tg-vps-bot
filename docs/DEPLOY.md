@@ -29,6 +29,7 @@ IP, no domain and no webhook. Anything that runs a Docker image or Python 3.10+ 
 - [From a bare VPS to https://bot.example.com](#from-a-bare-vps-to-httpsbotexamplecom)
 - [HTTPS for the Mini App](#https-for-the-mini-app)
 - [Hosting the Mini App elsewhere](#hosting-the-mini-app-elsewhere)
+  - [Split example: Mini App on Render, bot on your VPS](#split-example-mini-app-on-render-bot-on-your-vps)
 - [Troubleshooting](#troubleshooting)
 - [Tips and tricks](#tips-and-tricks)
 
@@ -544,10 +545,14 @@ origin the app is opened from.
 
    ```bash
    python scripts/build_webapp.py https://vps.example.com   # your bot's public HTTPS address
+   sh scripts/build_webapp.sh https://vps.example.com       # same files, no Python needed
    ```
 
-   This writes `webapp-dist/` (git-ignored). Rebuild after editing `webapp/` or changing the
-   bot's address — the source folder stays the single source of truth.
+   Both write `webapp-dist/` (git-ignored) with byte-identical serving files; the shell build
+   exists for build images without `python3` (Render's static builders may be one such case) and
+   is what the Render steps below use. If a build log says `python3: not found`, use the shell
+   script — it needs no interpreter and needs no other change. Rebuild after editing `webapp/` or changing the bot's
+   address — the source folder stays the single source of truth.
 
 2. **Deploy `webapp-dist/`** to the static host:
 
@@ -568,10 +573,21 @@ origin the app is opened from.
 
      The build fails with a clear message if `BOT_API_URL` is missing or points at the Netlify
      site itself — you can't accidentally ship an app that calls the static host instead of
-     the bot.
-   * **Vercel**: point a project's output directory at `webapp-dist/`.
-   * **Another box of yours**: any nginx `root` with `try_files $uri /index.html;` works too —
-     the README inside the build has the snippet.
+     the bot. Pull requests get deploy previews, and a preview has no bot address to bake: the
+     `[context.deploy-preview]` block in `netlify.toml` supplies a placeholder so previews build
+     instead of failing. Add `BOT_API_URL` with the *Deploy previews* scope in Site settings if
+     you want previews to call a real API; that value wins over the placeholder.
+   * **Render**: New → **Static Site** → this repo; Build Command
+     `sh scripts/build_webapp.sh` (POSIX shell, nothing to install), Publish Directory `webapp-dist`, and
+     `BOT_API_URL=https://<your-bot>` in the service's *Environment* (static sites ignore
+     `_headers`, so add the `headers`/`routes` block from the build's README under Settings →
+     Headers / Redirects & Rewrites). The split recipe is [below](#split-example-mini-app-on-render-bot-on-your-vps).
+   * **Vercel**: point a project's output directory at `webapp-dist/` and paste the `vercel.json`
+     from the build's README — Vercel ignores `_headers`, so that file is what carries the CSP
+     and the deep-link rewrite there.
+   * **Another box of yours**: any nginx `root` with `try_files $uri /index.html;` works, plus
+     the `add_header Content-Security-Policy ... always;` line from the build's README (nginx
+     ignores `_headers` too, and the policy covers every path, deep links included).
 
 3. **Tell the bot where the app lives now**:
 
@@ -583,6 +599,46 @@ origin the app is opened from.
    `WEBAPP_URL` origins are always allowed, so the two usually hold the same value;
    `ALLOWED_ORIGINS` exists for the extra case (custom domains, preview deployments).
    Restart the bot after changing them.
+
+### Split example: Mini App on Render, bot on your VPS
+
+The concrete end-to-end for "app on Render's CDN, bot on a $4 VPS":
+
+1. **Bot on the VPS first** — follow [From a bare VPS to https://bot.example.com](#from-a-bare-vps-to-httpsbotexamplecom).
+   Leave `WEBAPP_URL`/`ALLOWED_ORIGINS` unset for now; the Render address does not exist yet.
+2. **Note the bot's public address**, e.g. `https://bot.example.com`; `curl https://bot.example.com/health`
+   answers `{"status":"ok"}`.
+3. **Render → New → Static Site** → this repo. Branch `main`, Root Directory blank, Build Command
+   `sh scripts/build_webapp.sh`, Publish Directory `webapp-dist`, and one environment variable:
+   `BOT_API_URL=https://bot.example.com`. The shell build needs nothing installed — no `python3`,
+   no `pip` — and bakes that address into `static/config.js`; on Render's build machines a
+   missing or self-pointing base fails the build (`RENDER=true`), so a broken app cannot go live.
+   (`python3 scripts/build_webapp.py` produces the same files plus a longer README, for hosts
+   that do have Python.) Nothing confirmed `python3` on Render's static build image, so if a
+   build log ever says `python3: not found`, that is the case to use the shell script for — it
+   needs no interpreter and writes the same files.
+4. **Give the site the policy** — Render serves no server code and ignores `_headers`, so the
+   headers and the SPA fallback are site settings: Settings → Headers
+   (`Content-Security-Policy` on `/*`, copied from the build's README, and
+   `Cache-Control: public, max-age=3600` on `/static/*`), Settings → Redirects/Rewrites
+   (rewrite `/*` → `/index.html`). A Blueprint can hold all of it instead — the README's
+   `services:` block drops into a `render.yaml`.
+5. **Note the site's address** (`https://vpsbot-app.onrender.com`) and tell the bot about it:
+
+   ```bash
+   ALLOWED_ORIGINS=https://vpsbot-app.onrender.com   # the app's origin, for CORS
+   WEBAPP_URL=https://vpsbot-app.onrender.com        # /app button + Telegram menu button
+   ```
+
+   Restart the bot after the change.
+6. **Verify**: `curl -fsSI https://vpsbot-app.onrender.com/ | grep -i content-security` and the
+   same for `/queue` (deep links are the shell, so they must carry the policy too); then open
+   the app from Telegram — sign-in needs no static-host setup, the initData signature is
+   verified by the bot whatever origin the app came from.
+
+Neither host needs the other's config: the app only needs the bot's address at build time
+(`BOT_API_URL`), the bot only needs the app's origin (`ALLOWED_ORIGINS`/`WEBAPP_URL`). A free
+Render static site does not sleep, so the CDN stays instant while the VPS does the work.
 
 Uploads from the app still stream through the bot (chunked, resumable) — the static host only
 ever serves files, so its free tier limits don't matter. If the app opens but shows sign-in

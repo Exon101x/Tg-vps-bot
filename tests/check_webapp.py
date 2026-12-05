@@ -347,11 +347,11 @@ def header_rules(text):
             cur[1][name.strip().lower()] = value.strip()
     return rules
 
-def served_headers(path):
+def served_headers(path, text=None):
     """what the host sends for a request: every matching rule applies (Netlify and Cloudflare
     Pages both do), a narrower rule only decides which value wins when one is set twice"""
     out = {}
-    for pattern, values in header_rules(hdrs):
+    for pattern, values in header_rules(hdrs if text is None else text):
         if pattern == path or (pattern.endswith("/*") and path.startswith(pattern[:-1])):
             for name, value in values.items():
                 out.setdefault(name, value)
@@ -410,9 +410,110 @@ r = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.
 ok(r.returncode == 0 and 'window.API_BASE="https://env-bot.example.com"'
    in open(os.path.join(out, "static", "config.js")).read(),
    "19k. locally, BOT_API_URL works as the default base (argument still wins when given)")
+# Render static sites get what Netlify's build machines get: a same-origin build there would call
+# the CDN instead of the bot, so the deploy has to fail with the fix rather than go live broken
+render_env = dict(os.environ, RENDER="true", RENDER_EXTERNAL_URL="https://vpsbot-app.onrender.com")
+r = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py")],
+                   capture_output=True, text=True, timeout=60, env=render_env)
+ok(r.returncode != 0 and "BOT_API_URL" in r.stderr,
+   "19o. on Render a missing BOT_API_URL fails the build (the app would call the CDN, not the bot)")
+r = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py")],
+                   capture_output=True, text=True, timeout=60,
+                   env=dict(render_env, BOT_API_URL="https://vpsbot-app.onrender.com"))
+ok(r.returncode != 0 and "BOT's" in r.stderr,
+   "19p. on Render a BOT_API_URL equal to the static site's own address fails the build too")
+r = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py")],
+                   capture_output=True, text=True, timeout=60,
+                   env=dict(render_env, BOT_API_URL="https://bot.example.com"))
+ok(r.returncode == 0 and 'window.API_BASE="https://bot.example.com"'
+   in open(os.path.join(out, "static", "config.js")).read()
+   and "connect-src 'self' https://bot.example.com" in open(os.path.join(out, "_headers")).read(),
+   "19q. on Render the bot's address builds the app for the CDN origin (base in config.js and the CSP)")
+
+# hosts that ignore _headers (Render, Vercel, a plain nginx root) must still get the same policy,
+# so the build's README carries ready-to-paste config and the strings have to match _headers
+import re
+build_doc = open(os.path.join(out, "README.md")).read()
+# this build is the last one run (19q, base from RENDER's BOT_API_URL): read its _headers, not the first
+build_csp = served_headers("/", open(os.path.join(out, "_headers")).read())["content-security-policy"]
+nginx_csp = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', build_doc)
+ok(nginx_csp and nginx_csp.group(1) == build_csp
+   and "try_files $uri /index.html" in build_doc and "location /static/" in build_doc,
+   "19m. the README's nginx block carries the _headers CSP verbatim and serves the shell on deep links")
+vercel_cfg = json.loads(re.search(r"```json\n(.*?)```", build_doc, re.S).group(1))  # paste-able
+vercel_headers = {h["key"]: h["value"] for entry in vercel_cfg["headers"] for h in entry["headers"]}
+ok(vercel_headers.get("Content-Security-Policy") == build_csp
+   and vercel_cfg["rewrites"][0]["destination"] == "/index.html"
+   and vercel_headers.get("Cache-Control") == "public, max-age=3600",
+   "19n. the README's vercel.json parses, carries the same CSP, the SPA rewrite and the asset cache rule")
+render_blk = re.search(r"```yaml\n(.*?)```", build_doc, re.S)
+render_yaml = render_blk.group(1) if render_blk else ""
+ok("runtime: static" in render_yaml and "sh scripts/build_webapp.sh" in render_yaml
+   and "staticPublishPath: ./webapp-dist" in render_yaml
+   and "destination: /index.html" in render_yaml and 'name: Content-Security-Policy' in render_yaml
+   and f'value: "{build_csp}"' in render_yaml and "name: Cache-Control" in render_yaml,
+   "19r. the README's Render service block carries the same CSP, the SPA rewrite and the asset cache rule")
+
+# Nothing confirmed python3 on a static host's build image, so the python3-free shell build is the
+# documented path there: it has to ship exactly the same serving files, not an approximation.
+def dist_files():
+    names = ["index.html", "static/config.js", "static/app.js", "static/app.css", "_headers",
+             "_redirects", "static/logo.png"]
+    files = {}
+    for n in names:  # config.js only exists in the split build: absent has to match absent
+        path = os.path.join(out, n)
+        files[n] = open(path, "rb").read() if os.path.exists(path) else None
+    return files
+
+for base in ("https://shell.example.com", ""):
+    subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py"), base],
+                   check=True, capture_output=True, timeout=60)
+    py_files = dist_files()
+    subprocess.run(["sh", os.path.join(REPO, "scripts", "build_webapp.sh"), base],
+                   check=True, capture_output=True, timeout=60)
+    ok(dist_files() == py_files,
+       f"19s. the shell build (no python3 needed) ships byte-identical files to the Python build ({base or 'same-origin'})")
+
+def sh_build(env, *args):
+    return subprocess.run(["sh", os.path.join(REPO, "scripts", "build_webapp.sh")] + list(args),
+                          capture_output=True, text=True, timeout=60, env=env)
+
+r = sh_build(dict(os.environ, RENDER="true", RENDER_EXTERNAL_URL="https://vpsbot-app.onrender.com"))
+ok(r.returncode != 0 and "BOT_API_URL" in r.stderr and "not the bot" in r.stderr,
+   "19t. the shell build refuses a Render deploy with no BOT_API_URL (the same guard as the Python build)")
+r = sh_build(dict(os.environ, RENDER="true", BOT_API_URL="https://vpsbot-app.onrender.com",
+                  RENDER_EXTERNAL_URL="https://vpsbot-app.onrender.com"))
+ok(r.returncode != 0 and "BOT's" in r.stderr,
+   "19t2. the shell build refuses a BOT_API_URL that is the Render site's own address")
+
+subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py"), "https://vps.example.com"],
+               check=True, capture_output=True, timeout=60)
+gen_doc = open(os.path.join(out, "README.md")).read()
+repo_doc = open(os.path.join(REPO, "README.md")).read()
+deploy_doc = open(os.path.join(REPO, "docs", "DEPLOY.md")).read()
+ok("scripts/build_webapp.sh" in repo_doc and "scripts/build_webapp.sh" in deploy_doc
+   and "sh scripts/build_webapp.sh" in gen_doc
+   and all("python3: not found" in doc for doc in (repo_doc, deploy_doc, gen_doc)),
+   "19u. the python3-free build is the documented Render path, incl. what to do on `python3: not found`")
 nt = open(os.path.join(REPO, "netlify.toml")).read()
-ok("scripts/build_webapp.py" in nt and "webapp-dist" in nt,
-   "19l. netlify.toml builds webapp-dist (a Git-connected Netlify site redeploys the app on every push)")
+ok("sh scripts/build_webapp.sh" in nt and 'publish = "webapp-dist"' in nt,
+   "19l. netlify.toml builds webapp-dist with the python3-free shell build")
+
+# Every pull request gets a Netlify deploy preview, and a preview has no bot address to bake:
+# with no base the guard fails the deploy, which is why each dependency PR carried a red
+# "Deploy failed" check. The preview block has to hold a base the guard accepts, and it must
+# actually build with it.
+prev_block = re.search(r"\[context\.deploy-preview\.environment\]([\s\S]*?)(?:\n\[|\Z)", nt)
+prev_match = re.search(r'BOT_API_URL\s*=\s*"([^"]+)"', prev_block.group(1) if prev_block else "")
+prev_base = prev_match.group(1) if prev_match else ""
+preview_url = "https://deploy-preview-1--bot-app.netlify.app"
+r = subprocess.run(["sh", os.path.join(REPO, "scripts", "build_webapp.sh")], capture_output=True,
+                   text=True, timeout=60,
+                   env=dict(os.environ, NETLIFY="true", CONTEXT="deploy-preview",
+                            URL=preview_url, BOT_API_URL=prev_base))
+ok(r.returncode == 0 and prev_base and prev_base != preview_url
+   and f'window.API_BASE="{prev_base}"' in open(os.path.join(out, "static", "config.js")).read(),
+   "19l2. a Netlify deploy preview builds: the preview context supplies an API base the guard accepts")
 
 # ------------------------------------------- 20. the .env template covers every variable the code reads
 import ast

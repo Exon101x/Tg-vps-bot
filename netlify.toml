@@ -12,10 +12,15 @@
 # DEPLOY.md, "Hosting the Mini App elsewhere".
 
 [build]
-  command = "python3 scripts/build_webapp.py"
+  # POSIX shell, nothing to install: this build cannot fail because the image has no
+  # python3 (the Python build writes the same files where an interpreter exists).
+  command = "sh scripts/build_webapp.sh"
   publish = "webapp-dist"
 
-# python_version is read by Netlify's runtime; 3.12 is in the supported set
-# (the script itself is stdlib-only and runs on anything >= 3.8).
-[build.environment]
-  PYTHON_VERSION = "3.12"
+# Every pull request gets a deploy preview, and a preview cannot know the bot's address.
+# Without a base the build refuses to ship an app that would call the CDN, so every PR
+# showed a failed deploy; a placeholder keeps previews building. Set BOT_API_URL for a
+# real API in previews by adding it under Site settings with the "Deploy previews" scope,
+# which overrides this block.
+[context.deploy-preview.environment]
+  BOT_API_URL = "https://bot.example.com"

@@ -9,7 +9,21 @@
 * **CSP on every path**: the build's `_headers` scoped the policy to `/`, but `_redirects`
   serves `index.html` for every unknown path, so a deep link such as `/queue` was served
   with no CSP at all. The policy moved to `/*`; `Cache-Control` stays on `/static/*` only,
-  so no path carries two values a host would join into one stale-caching header.
+  so no path carries two values a host would join into one stale-caching header. Hosts that
+  ignore `_headers` (Vercel, a plain nginx root) now get a ready-to-paste `vercel.json` and
+  nginx snippet in the build's README, carrying the identical policy, and the webapp suite
+  asserts the three strings match.
+* **Render static sites**: the split build now guards Render's build machines the same way as
+  Netlify's (`RENDER=true`: a missing or self-pointing `BOT_API_URL` fails the deploy), the
+  generated README carries the `headers`/`routes` service block Render needs in place of
+  `_headers`, and DEPLOY.md has the end-to-end recipe for the app on Render and the bot on a VPS.
+  Since no Render static build image guarantees `python3`, `scripts/build_webapp.sh` now builds
+  the same serving files with nothing but a POSIX shell (checked byte-identical to the Python
+  build, same-origin variant included) and is the documented Render build command; a build log
+  saying `python3: not found` is answered in the README, DEPLOY.md and the generated README.
+* **Netlify deploy previews**: `netlify.toml` now builds with the shell script (no `python3`
+  needed) and gives pull-request previews a placeholder `BOT_API_URL`, so a PR no longer shows
+  three red "Deploy failed" checks; production still refuses a missing or self-pointing base.
 * **Trailing state write**: `persist.State` dropped any edit made inside its 3-second
   debounce window unless another write followed it, so a crash right after a flow step
   (a pending password, a `/multi` part) lost it. The debounce now arms the trailing flush
