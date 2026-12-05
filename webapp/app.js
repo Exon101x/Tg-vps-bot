@@ -1,7 +1,7 @@
 /* vpsbot Mini App. Every request carries the initData Telegram signed for this session; the bot
    verifies the signature, so there is no login. Vanilla JS only - served by the bot itself,
-   or hosted anywhere else with <script>window.API_BASE="https://your-vps"</script> before this
-   file (the bot then needs ALLOWED_ORIGINS with the host it is served from). */
+   or hosted anywhere else with a config.js setting window.API_BASE to https://your-vps and
+   loaded before this file (the bot then needs ALLOWED_ORIGINS with the host it is served from). */
 "use strict";
 
 const $ = (sel) => document.querySelector(sel);
@@ -13,7 +13,7 @@ if (tg) { tg.ready(); tg.expand(); }
 applyTheme();
 
 /* Where the API lives: same origin by default (the bot serves this app itself); a static host
-   elsewhere sets window.API_BASE to the bot's public HTTPS address before loading app.js. */
+   elsewhere loads /static/config.js first, which sets window.API_BASE to the bot's address. */
 const API_BASE = (window.API_BASE || "").replace(/\/+$/, "");
 
 let ME = null;          // {user, servers, active}

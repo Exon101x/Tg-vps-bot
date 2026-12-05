@@ -196,9 +196,11 @@ in the kv table, encrypted at rest with `SECRET_KEY` like every other kv blob:
 | `monitor` | (uid, server) → already-reported issues | none (replaced each cycle) | `bot.py monitor_loop` |
 | `cancel` | job ids the user stopped (incl. during a restart) | 24 h | `jobs.py Engine` |
 | `uploads` | Mini App upload token → `{uid, name, size, ts}` + staged `.part` path | 1 day idle | `webapi.py up/*` |
+| `unknown` | uid → unknown commands already answered, so repeats are not nagged | 1 h | `bot.py` unknown handler |
 
 ```
-handler mutates state → debounce 3 s → encrypted kv blob
+handler mutates state → debounce 3 s (with a trailing write, so the last edit always lands)
+                     → encrypted kv blob
 bot restart ──> State.load() re-hydrates every machine from the database
 monitor loop (every MONITOR_INTERVAL s) ──> sweep_all(): drop entries past their TTL
 Engine.start() ──> drains the persisted cancel set: jobs stopped mid-restart are marked
@@ -210,8 +212,8 @@ stored as `(chat_id, message_id)` pairs, confirm buttons carry an action *name* 
 registry instead of a closure, so an old token degrades to "run the command again" rather than
 crashing), keys are normalised to strings (JSON round-trips int keys), and a serialisation check on
 every write fails loudly at the call site instead of corrupting the blob. `tests/check_state.py`
-pins all of it with 26 checks over restart simulation, expiry sweeps, the ACTIONS registry, the
-cancel drain and the upload prune.
+pins all of it with 29 checks over restart simulation, expiry sweeps, the ACTIONS registry, the
+cancel drain, the upload prune and the debounce's trailing write.
 
 ## Database schema
 

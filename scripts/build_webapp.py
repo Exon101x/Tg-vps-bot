@@ -2,7 +2,8 @@
 Pages, or your own nginx): rewrites webapp/ into webapp-dist/ with
 
   * root-relative asset paths (a static host serves from its root, not from /static/),
-  * window.API_BASE injected into index.html, pointing the app at the bot's public address,
+  * static/config.js carrying window.API_BASE (the bot's public address) - a separate file,
+    because the CSP this build ships allows same-origin scripts only and blocks inline ones,
   * a small _headers file (Netlify/Cloudflare) and _redirects for SPA-ish 404s -> /.
 
 The bot serves the same app itself at /app; this build only exists for the split setup:
@@ -47,18 +48,24 @@ def netlify_guard(api_base):
 
 def headers_file(api_base):
     """Netlify/Cloudflare _headers: cache policy plus a CSP shaped like the one the bot itself
-    sends - the difference being connect-src, which must allow the API host."""
+    sends - the difference being connect-src, which must allow the API host.
+
+    The CSP belongs on /* and not on /: _redirects rewrites every unknown path to the app
+    shell, so a rule for "/" alone left deep links (/queue, /admin, any pushState route) with
+    no policy at all. Cache-Control stays off /* on purpose - a host that applies both /* and
+    /static/* sends the two values joined (no-cache, public, max-age=3600) and caches then
+    treat the asset as stale; hosts already revalidate HTML by default."""
     csp = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; "
            f"connect-src 'self'{f' {api_base}' if api_base else ''}; img-src 'self' data:; "
            "object-src 'none'; base-uri 'self'; "
            "frame-ancestors https://web.telegram.org https://*.telegram.org; form-action 'none'")
     return f"""\
-# permissive cache for assets, no cache for the shell: deploys show at once
+# every path is the app shell (see _redirects): the CSP has to cover all of them, not just /
+/*
+  Content-Security-Policy: {csp}
+# permissive cache for assets only; the shell keeps the host's revalidate, so deploys show at once
 /static/*
   Cache-Control: public, max-age=3600
-/
-  Cache-Control: no-cache
-  Content-Security-Policy: {csp}
 """
 
 
@@ -147,12 +154,16 @@ def build(api_base):
     with open(os.path.join(OUT, "static", "app.css"), "w", encoding="utf-8") as f:
         f.write(css)
 
-    # inject API_BASE right before app.js so the const in app.js picks it up
-    inject = f"<script>window.API_BASE={json.dumps(api_base)};</script>\n" if api_base else ""
-    html = html.replace('<script src="/static/app.js"></script>',
-                        f"{inject}<script src=\"/static/app.js\"></script>")
-    if api_base and "window.API_BASE" not in html:
-        sys.exit("index.html changed: the app.js script tag was not found to inject API_BASE after")
+    # the API base goes in its own script file, loaded before app.js: the CSP in _headers
+    # (script-src 'self') blocks inline <script>, so an inline assignment would never run
+    if api_base:
+        with open(os.path.join(OUT, "static", "config.js"), "w", encoding="utf-8") as f:
+            f.write(f"window.API_BASE={json.dumps(api_base)};\n")
+        html = html.replace('<script src="/static/app.js"></script>',
+                            '<script src="/static/config.js"></script>\n'
+                            '<script src="/static/app.js"></script>')
+        if "/static/config.js" not in html:
+            sys.exit("index.html changed: the app.js script tag was not found to load API_BASE before")
     with open(os.path.join(OUT, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
 

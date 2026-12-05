@@ -202,6 +202,29 @@ async def t_uploads():
        "8b. prune drops only tokens with no staged file behind them")
 
 
+# ---------------------------------------------------------------- 9. the debounce never drops the last write
+async def t_debounce():
+    """A write inside the debounce window used to wait for a later write that might never come,
+    so the last edit of a burst (a password, a /multi part) was lost on a crash."""
+    old = persist.DEBOUNCE
+    persist.DEBOUNCE = 0.25
+    try:
+        st = persist.State("debounce")
+        st["first"] = 1   # nothing on disk yet: written straight through
+        st["second"] = 2  # inside the window: debounced, armed for later
+        ok(persist.State("debounce").get("second") is None,
+           "9. a write inside the debounce window is not written through immediately")
+        await asyncio.sleep(persist.DEBOUNCE + 0.4)  # no further edit: the armed flush must land
+        ok(persist.State("debounce").get("second") == 2,
+           "9b. the last write of a burst reaches the database by itself (trailing flush)")
+        st["third"] = 3
+        st.flush(force=True)
+        ok(persist.State("debounce").get("third") == 3,
+           "9c. a forced flush still writes at once (shutdown path unchanged)")
+    finally:
+        persist.DEBOUNCE = old
+
+
 class FakeMsg:
     """Just enough message for confirm(): a reply that remembers its keyboard."""
     _ids = itertools.count(900)
@@ -227,6 +250,7 @@ async def main():
     await t_monitor()
     await t_cancel()
     await t_uploads()
+    await t_debounce()
     print("ALL STATE CHECKS PASSED")
 
 

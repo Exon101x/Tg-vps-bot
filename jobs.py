@@ -26,6 +26,7 @@ from util import bar, env_int, eta, human
 MAX_RETRIES = env_int("MAX_RETRIES", 5, lo=1)
 PARALLEL = SETTINGS["per_server"]
 BACKOFF = (5, 15, 45, 120, 300)  # seconds to wait before attempt 2, 3, ...
+QUEUE_IDLE = 60  # s an idle (uid, server) queue keeps its runner tasks before they are retired
 SKIP_MARK = "skipped, "  # a done job's note starts with this when /ondup skip kept an existing file
 
 
@@ -107,11 +108,13 @@ class Engine:
     def enqueue(self, jid):
         job = store.get_job(jid)
         key = (job["uid"], job["server"])
-        if key not in self.queues:
+        q = self.queues.get(key)
+        if q is None:
             q = self.queues[key] = asyncio.Queue()
+            self.tasks = [t for t in self.tasks if not t.done()]  # finished runners were pinned forever
             for _ in range(PARALLEL):
-                self.tasks.append(asyncio.create_task(self._runner(q)))
-        self.queues[key].put_nowait(jid)
+                self.tasks.append(asyncio.create_task(self._runner(q, key)))
+        q.put_nowait(jid)
 
     async def stop(self, jid):
         job = store.get_job(jid)
@@ -141,9 +144,26 @@ class Engine:
         except Exception:
             pass  # message deleted / not modified / flood wait
 
-    async def _runner(self, q):
+    async def _runner(self, q, key):
         while True:
-            jid = await q.get()
+            try:
+                jid = await asyncio.wait_for(q.get(), timeout=QUEUE_IDLE)
+            except asyncio.TimeoutError:
+                # A server that has been idle for a while must not pin its queue and runner
+                # tasks for the rest of the bot's life. Retire them, but close the race with a
+                # job queued right now: after dropping the mapping, look again, and hand any
+                # late job to whichever queue is live.
+                if self.queues.get(key) is not q:
+                    return  # another runner of this pair already retired it
+                del self.queues[key]
+                try:
+                    jid = q.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                live = self.queues.setdefault(key, q)
+                if live is not q:  # a new queue was created meanwhile: give it the job
+                    live.put_nowait(jid)
+                    return
             try:
                 await self._run(jid)
             except Exception:

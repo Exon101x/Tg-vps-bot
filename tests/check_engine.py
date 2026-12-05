@@ -1,7 +1,7 @@
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-import asyncio, hashlib, os, random, sys, tempfile, threading, time, types
+import asyncio, ftplib, hashlib, os, random, sys, tempfile, threading, time, types
 from cryptography.fernet import Fernet
 os.environ["SECRET_KEY"] = Fernet.generate_key().decode()
 os.environ["TG_WINDOW_MB"] = "1"  # one chunk per request window, so a failure can land exactly between chunks
@@ -92,4 +92,48 @@ async def main():
     j = store.add_job(UID, "ftp1", UID, f"tg:{UID}:1", "huge.bin", "huge.bin", len(big)); store.set_job(j, status_id=99); eng.enqueue(j)
     r = await wait_state(j, t=120)
     ok(r["state"] == "done" and sha(f"{ROOT}/huge.bin") == hashlib.sha256(big).hexdigest(), f"48 MiB streamed through parallel windows is byte-identical ({len(app.calls)} window requests)")
+
+    # an idle server must not pin a queue and its runner tasks for the rest of the bot's life
+    jobs.QUEUE_IDLE = 0.2
+    app = FakeApp(small); eng = jobs.Engine(app, 10**9)
+    j = new_job("idle.bin", size=len(small)); eng.enqueue(j); await wait_state(j)
+    await asyncio.sleep(1.0)
+    ok(not eng.queues, "an idle (user, server) queue releases its runners instead of leaking them")
+    j = new_job("idle2.bin", size=len(small)); eng.enqueue(j)
+    ok((await wait_state(j))["state"] == "done" and os.path.exists(f"{ROOT}/idle2.bin"),
+       "the retired pair is re-created on the next job")
+
+    # a server that refuses to rename over an existing file must never delete the old copy first
+    import remote
+
+    class PickyFTP:
+        """RNTO over an existing name fails (the case _swap_in exists for)."""
+        def __init__(self, stuck=False):
+            self.files = {"x.txt": b"old", "x.txt.part": b"new"}; self.stuck = stuck
+        def rename(self, a, b):
+            if self.stuck and a.endswith(".part"):
+                raise ftplib.error_perm("550 Permission denied")
+            if b in self.files:
+                raise ftplib.error_perm("550 File exists")
+            self.files[b] = self.files.pop(a)
+        def delete(self, p):
+            self.files.pop(p, None)
+
+    def ftp_remote(cli):
+        r = remote.Remote(dict(scheme="ftp", host="h", port=21, user="u", auth="password", secret="p", cwd=""))
+        r.cli, r.ssh = cli, False
+        return r
+
+    r = ftp_remote(PickyFTP()); r._finalize("x.txt.part", "x.txt")
+    ok(r.cli.files.get("x.txt") == b"new" and not [f for f in r.cli.files if f != "x.txt"],
+       "a rename that cannot overwrite still swaps the new file in (old copy parked, then dropped)")
+    r = ftp_remote(PickyFTP(stuck=True))
+    try:
+        r._finalize("x.txt.part", "x.txt"); ok(False, "a failed swap must raise")
+    except remote.RenameFailed:
+        pass
+    ok(r.cli.files.get("x.txt") == b"old",
+       "a failed swap puts the original file back instead of having deleted it")
+
+
 asyncio.run(main()); print("ALL E2E PASSED")

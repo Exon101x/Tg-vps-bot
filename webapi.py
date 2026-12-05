@@ -62,6 +62,7 @@ STALE_STAGE = 24 * 3600      # staged uploads not touched for a day are removed
 RATE = env_int("WEB_RATE", 90, lo=10)  # API requests per minute per user (token bucket)
 
 APP = None                    # pyrogram client (set by configure)
+READY = True                   # False until the bot has connected to Telegram (see mark_ready)
 ENGINE = None                 # jobs.Engine
 BOT_TOKEN = ""
 ALLOWED = set()
@@ -950,6 +951,8 @@ async def api_response(headers, body):
     """Authenticate, gate, dispatch, answer. Errors are JSON with a message the UI shows as-is."""
     cors = cors_headers(headers.get("origin", ""))  # empty unless the app is hosted elsewhere
     try:
+        if not READY:  # the port opens before Telegram does: answer honestly instead of crashing
+            raise ApiError("the bot is still starting up - try again in a moment", 503)
         route = headers["__path"][len("/api/"):]
         fn = ROUTES.get(route)
         if not fn:
@@ -1090,9 +1093,17 @@ async def start(port, bind=None):
     return await asyncio.start_server(handle, bind, port)
 
 
-def configure(app, engine, token, allowed, webapp_url="", admins=()):
-    """Called from bot.main before the port opens. Kept as one function so tests can wire stubs in."""
-    global APP, ENGINE, BOT_TOKEN, ALLOWED, WEBAPP_URL, ADMINS
+def configure(app, engine, token, allowed, webapp_url="", admins=(), ready=True):
+    """Called from bot.main before the port opens. Kept as one function so tests can wire stubs in.
+    The bot passes ready=False (the client has not started yet) and calls mark_ready() after."""
+    global APP, ENGINE, BOT_TOKEN, ALLOWED, WEBAPP_URL, ADMINS, READY
     APP, ENGINE, BOT_TOKEN, ALLOWED, WEBAPP_URL = app, engine, token, set(allowed), (webapp_url or "")
     ADMINS = set(admins)
+    READY = ready
     sweep_staged()
+
+
+def mark_ready():
+    """Open the API once Telegram is connected, so no handler touches a client that is not up."""
+    global READY
+    READY = True

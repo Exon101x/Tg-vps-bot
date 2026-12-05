@@ -336,7 +336,7 @@ Dependabot watches pip, Docker and GitHub Actions weekly; every bump goes throug
 <a href="docs/ARCHITECTURE.md"><b>docs/ARCHITECTURE.md</b></a>.</summary>
 
 ```text
-bot.py            Telegram handlers, start-up, keep-alive                                   (~2310 lines)
+bot.py            Telegram handlers, start-up, keep-alive                                   (~2540 lines)
 webapi.py         the Mini App: HTTP server on the health port, initData auth, JSON API,
                   chunked resumable web uploads, console/stats/view endpoints
 webapp/           the Mini App UI (vanilla HTML/CSS/JS, no build step, served by webapi.py)
@@ -360,7 +360,7 @@ healthcheck.py    Docker HEALTHCHECK helper
 Dockerfile, docker-compose.yml, render.yaml, heroku.yml, Procfile, deploy/vpsbot.service
 assets/           banner.svg (README), logo.jpg (bot avatar / app icon), banner.jpg (wide hero)
 tests/            18 check scripts run by pytest: local FTP + SSH servers, in-memory
-                  databases, 26 security + 19 big-file + 68 mini-app + 40 admin + 26 state checks
+                  databases, 24 security + 22 big-file + 99 mini-app + 40 admin + 29 state checks
 docs/             COMMANDS.md, CONFIG.md, DEPLOY.md, ARCHITECTURE.md
 ```
 

@@ -164,16 +164,26 @@ def qr_data_url(text):
 
 # ---------------------------------------------------------------- order payment state (kv store)
 def meta_get(oid):
+    key = f"pay:{oid}"
     try:
-        return json.loads(store.kv_get(f"pay:{oid}") or "{}")
-    except (json.JSONDecodeError, TypeError):
+        return json.loads(store.kv_get(key) or "{}")
+    except (json.JSONDecodeError, TypeError) as e:
+        # Not silent: an unreadable blob used to look like an empty order and hid the bug that
+        # wrote it. The order keeps working, just without the state that was lost.
+        log.warning("payment state %s is unreadable (%s); treating it as empty", key, e)
         return {}
 
 
 def meta_set(oid, **fields):
+    """Merge fields into an order's payment state, then store the whole document.
+
+    The blob used to be clamped to 6000 characters, which cut the JSON mid-object: past ~60
+    recorded events every later write produced invalid JSON, meta_get() answered {} and a paid
+    order looked unpaid. The kv column is a text/blob in all four backends, so it is stored whole.
+    """
     m = meta_get(oid)
     m.update(fields)
-    store.kv_set(f"pay:{oid}", json.dumps(m)[:6000])
+    store.kv_set(f"pay:{oid}", json.dumps(m))
     return m
 
 

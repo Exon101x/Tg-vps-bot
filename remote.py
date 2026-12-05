@@ -300,19 +300,44 @@ class Remote:
                 try:
                     self._sftp().posix_rename(part, dest)  # atomic, replaces dest
                 except IOError:
-                    try:
-                        self._sftp().remove(dest)
-                    except IOError:
-                        pass
-                    self._sftp().rename(part, dest)
+                    self._swap_in(part, dest)
             else:
                 try:
-                    self.cli.delete(_ftp_path(dest))
+                    self.cli.rename(_ftp_path(part), _ftp_path(dest))  # most servers replace on RNTO
                 except ftplib.error_perm:
-                    pass
-                self.cli.rename(_ftp_path(part), _ftp_path(dest))
+                    self._swap_in(part, dest)
         except Exception as e:
             raise RenameFailed(f"uploaded, but the server refused to rename {part} to {dest}: {e}") from e
+
+    def _swap_in(self, part, dest):
+        """Replace dest with part on a server that will not rename over an existing file.
+
+        The old file used to be deleted first, so a rename that then failed lost both copies:
+        the destination was gone and the upload sat in <name>.part. Park the old file as
+        <dest>.bak instead, put it back if the swap fails, and only drop the backup once the
+        new file is in place.
+        """
+        bak = dest + ".bak"
+        parked = False
+        try:
+            self.rename(dest, bak)
+            parked = True
+        except (ftplib.error_perm, IOError):
+            pass  # nothing there yet (or it cannot be moved): the plain rename is enough
+        try:
+            self.rename(part, dest)
+        except Exception:
+            if parked:
+                try:
+                    self.rename(bak, dest)  # put the original back before reporting the failure
+                except Exception:
+                    pass
+            raise
+        if parked:
+            try:
+                self.remove(bak)
+            except Exception:
+                pass  # a leftover .bak is harmless; the upload itself is complete
 
     def put(self, fileobj, dest):
         if self.ssh:

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+* **Mini App under its own CSP**: the static-hosting build injected `window.API_BASE` as an
+  inline `<script>`, which the CSP it ships (`script-src 'self'`) blocks — the app fell back
+  to its own static origin and every API call failed. The base is now `static/config.js`,
+  loaded before `app.js`; nothing is inlined.
+* **CSP on every path**: the build's `_headers` scoped the policy to `/`, but `_redirects`
+  serves `index.html` for every unknown path, so a deep link such as `/queue` was served
+  with no CSP at all. The policy moved to `/*`; `Cache-Control` stays on `/static/*` only,
+  so no path carries two values a host would join into one stale-caching header.
+* **Trailing state write**: `persist.State` dropped any edit made inside its 3-second
+  debounce window unless another write followed it, so a crash right after a flow step
+  (a pending password, a `/multi` part) lost it. The debounce now arms the trailing flush
+  on the event loop, and writes through where there is no loop.
+* **Payment state kept valid**: `payments.meta_set()` clamped the order blob to 6000
+  characters, cutting the JSON mid-object once ~60 webhook events were remembered;
+  `meta_get()` then answered `{}` and a paid order looked unpaid. The document is stored
+  whole (the kv column is text in every backend), and an unreadable blob is logged.
+* **API before Telegram**: the HTTP port opens before the client for the platform health
+  check, so early `/api` requests reached handlers with no running client. `configure(ready=False)`
+  + `mark_ready()` answer a 503 "still starting up" until the client is connected.
+* **Idle queue runners**: a `(user, server)` upload queue and its runner tasks lived until
+  restart; they retire after a minute idle and are re-created on the next job.
+* **FTP/SFTP replace**: on a server that refuses to rename over an existing file the old
+  copy was deleted first, so a failing rename lost both. It is parked as `<name>.bak`,
+  restored if the swap fails and dropped only once the new file is in place.
+* New regression checks in the engine, payment, state and webapp suites; docs counts and the
+  `bot.py` size in the repository layout match the code again.
+
 ## 1.9.3 — from a bare VPS to https://bot.example.com
 
 * **New DEPLOY.md section**: the full from-scratch chain for the bot's public HTTPS

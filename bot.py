@@ -2494,11 +2494,14 @@ def lock_lost():
 async def main():
     global SESSION_SOURCE
     port = env_int("HEALTH_PORT", 0, lo=0, hi=65535) or env_int("PORT", 0, lo=0, hi=65535)
-    webapi.configure(app, engine, BOT_TOKEN, ALLOWED, WEBAPP_URL, ADMINS)  # before the port opens: the app answers at once
+    # before the port opens, but not ready: the app answers /health at once and /api with a
+    # 'starting up' 503 until Telegram is connected (handlers use the client)
+    webapi.configure(app, engine, BOT_TOKEN, ALLOWED, WEBAPP_URL, ADMINS, ready=False)
     health = await health_server(port) if port else None  # up first, so the platform's health check passes at once
     await asyncio.to_thread(session_sync.acquire_lock)  # waits while an old copy is still shutting down
     SESSION_SOURCE = session_sync.restore()  # after the lock, so the old copy's final snapshot is what we restore
     await start_client()
+    webapi.mark_ready()  # the API may touch Telegram from here on
     for uid in ALLOWED:  # seed the admin panel's user list even before anyone says /start
         store.touch_user(uid)
     await app.set_bot_commands([BotCommand(c, d) for c, d in COMMANDS])

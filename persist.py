@@ -12,6 +12,7 @@ carries its own expiry; sweep() drops what is stale, so the blob cannot grow
 without bound. Everything is encrypted at rest by store's Fernet key, so a
 password waiting for its server is never plaintext in the database.
 """
+import asyncio
 import json
 import logging
 import time
@@ -38,6 +39,7 @@ class State:
     def __init__(self, name, ttl=None, preload=True):
         self.name, self.ttl = name, ttl
         self._data, self._dirty, self._last = {}, False, 0.0
+        self._pending = None  # the armed trailing flush (see _schedule)
         if preload:
             self.load()
 
@@ -51,20 +53,45 @@ class State:
         except Exception as e:
             log.warning("state %s unreadable (%s); starting empty", self.name, e)
             self._data = {}
+        if self._pending is not None:
+            self._pending.cancel()  # the data it would have written is gone
+            self._pending = None
         self._dirty, self._last = False, 0.0
 
     def flush(self, force=False):
         """Write the blob back if dirty. Debounced: a busy /multi session edits its
-        entry on every part, and one write per DEBOUNCE seconds is plenty."""
+        entry on every part, and one write per DEBOUNCE seconds is plenty. A write that
+        lands inside the window arms a trailing flush instead of being dropped: the old
+        version waited for a later write that might never come, so the last edit (a
+        password, a /multi collection) was lost on a crash before the next one."""
+        if self._pending is not None:
+            self._pending.cancel()
+            self._pending = None
         if not self._dirty:
             return
-        if not force and _now() - self._last < DEBOUNCE:
+        wait = DEBOUNCE - (_now() - self._last)
+        if not force and wait > 0:
+            self._schedule(wait)
             return
         try:
             store.save_blob(self.name, json.dumps(self._data).encode())  # fails here, not in the database
             self._dirty, self._last = False, _now()
         except Exception as e:
             log.error("state %s not saved (%s)", self.name, e)
+
+    def _schedule(self, delay):
+        """Arm the trailing write. On the bot's event loop a timer does it; where there is no
+        running loop (tests, plain worker threads) write through at once rather than lose it."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self.flush(force=True)
+            return
+        self._pending = loop.call_later(delay, self._trailing)
+
+    def _trailing(self):
+        self._pending = None
+        self.flush(force=True)
 
     def touch(self):
         """Mark dirty after mutating a nested structure in place (State cannot see that)."""

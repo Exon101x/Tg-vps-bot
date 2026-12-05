@@ -286,6 +286,16 @@ target = target.replace("pending=1", "pending=0")
 st, data = req("GET", target, raw=True, headers={"X-CA-Signature": crypt_sign(target)})
 ok(st == 200 and store.order_get(o6["id"])["status"] == "approved", "13d. the same uuid confirmed approves once")
 
+# the payment blob must stay valid JSON however many webhook events it remembers: it used to be
+# clamped to 6000 characters, which cut it mid-object and made a paid order look unpaid
+o8, _ = subscriptions.order_create(BUYER, PRO)
+payments.meta_set(o8["id"], provider="upigw", gw_order="ORD-X", amount_paise=PRO.cents,
+                  gw_events={}, gw_last_seq=0)
+events = {f"evt{i:016x}": i for i in range(120)}
+m8 = payments.meta_set(o8["id"], gw_events=events, gw_last_seq=120)
+ok(len(m8.get("gw_events") or {}) == 120 and len(payments.meta_get(o8["id"]).get("gw_events") or {}) == 120,
+   "13e. a large payment state round-trips as valid JSON (no length clamp cutting it mid-object)")
+
 # ---------------------------------------------------------------- 9. the Mini App pay flow
 st, r = as_(BUYER, "plans/order", {"plan": "pro"})
 ok(st == 200 and [m["key"] for m in r["methods"]] == ["upigw", "upi", "crypt:btc"],

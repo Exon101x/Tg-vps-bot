@@ -93,6 +93,13 @@ ok(req("GET", "/static/webapi.py", raw=True)[0] == 404, "3f. non-whitelisted pat
 ok(req("GET", "/static/../../bot.py", raw=True)[0] == 404, "3g. traversal attempts are 404")
 ok(req("GET", "/")[0] == 200, "3h. unknown paths still answer 200 (old health behaviour)")
 ok(authed("me")[1]["servers"] == [], "3i. /api/me lists the user's (empty) server set")
+# the port opens before Telegram does: until the client is up the API must say so, not crash on it
+webapi.READY = False
+st, body = authed("me")
+ok(st == 503 and "starting" in body.get("error", ""),
+   "3i2. before the bot connects, /api answers 503 'starting up' (not a 500 from a missing client)")
+webapi.mark_ready()
+ok(authed("me")[0] == 200, "3i3. mark_ready() opens the API once Telegram is connected")
 
 # ---------------------------------------------------------------- 3j-3q. CORS: the app hosted elsewhere
 # The default test bot has no WEBAPP_URL and no ALLOWED_ORIGINS: every origin must be refused.
@@ -310,9 +317,14 @@ out = os.path.join(REPO, "webapp-dist")
 subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py"), "https://vps.example.com"],
                check=True, capture_output=True, timeout=60)
 built_html = open(os.path.join(out, "index.html")).read()
-ok('window.API_BASE="https://vps.example.com"' in built_html
-   and built_html.index("window.API_BASE") < built_html.index("/static/app.js"),
-   "19. the build injects API_BASE before app.js (a static host serves the app, the VPS answers the API)")
+built_cfg = open(os.path.join(out, "static", "config.js")).read()
+ok('window.API_BASE="https://vps.example.com"' in built_cfg
+   and built_html.index("/static/config.js") < built_html.index("/static/app.js"),
+   "19. the build ships API_BASE in config.js, loaded before app.js (a static host serves the app, the VPS answers the API)")
+ok("<script>window.API_BASE" not in built_html and "window.API_BASE" not in built_html,
+   "19a. the base is never inline-scripted: the CSP this build ships (script-src 'self') would block it")
+ok("script-src 'self' " in open(os.path.join(out, "_headers")).read(),
+   "19a2. the shipped CSP keeps script-src 'self' (config.js is same-origin, so it runs)")
 built_js = open(os.path.join(out, "static", "app.js")).read()
 ok('API_BASE + "/api/"' in built_js and 'API_BASE + "/api/up/chunk"' in built_js
    and built_js.count('fetch("/api/') == 0,
@@ -320,6 +332,42 @@ ok('API_BASE + "/api/"' in built_js and 'API_BASE + "/api/up/chunk"' in built_js
 hdrs = open(os.path.join(out, "_headers")).read()
 ok("connect-src 'self' https://vps.example.com" in hdrs and "frame-ancestors" in hdrs,
    "19c. the build's _headers carries a CSP that allows the API host (like the bot's own CSP, plus connect-src)")
+
+def header_rules(text):
+    """the _headers rules a static host reads: (path pattern, {header: value}), in file order"""
+    rules, cur = [], None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line[0] not in " \t":
+            cur = (line.strip(), {})
+            rules.append(cur)
+        elif cur is not None:
+            name, _, value = line.strip().partition(":")
+            cur[1][name.strip().lower()] = value.strip()
+    return rules
+
+def served_headers(path):
+    """what the host sends for a request: every matching rule applies (Netlify and Cloudflare
+    Pages both do), a narrower rule only decides which value wins when one is set twice"""
+    out = {}
+    for pattern, values in header_rules(hdrs):
+        if pattern == path or (pattern.endswith("/*") and path.startswith(pattern[:-1])):
+            for name, value in values.items():
+                out.setdefault(name, value)
+    return out
+
+# the app is one page: _redirects serves /index.html for every unknown path, so the CSP must
+# reach those responses too - a rule for "/" alone left /queue and friends unpoliced
+csp_paths = ["/", "/index.html", "/queue", "/somewhere/deep", "/static/app.js"]
+served = {p: served_headers(p) for p in csp_paths}
+ok(all("default-src 'self'" in h.get("content-security-policy", "")
+       and "script-src 'self' https://telegram.org" in h["content-security-policy"]
+       and "frame-ancestors" in h["content-security-policy"] for h in served.values()),
+   f"19c2. the CSP is on /* so every path the host serves carries it, deep links included ({csp_paths})")
+ok(all(served[p].get("cache-control") == "public, max-age=3600" for p in ("/static/app.js",))
+   and "cache-control" not in served["/"] and "cache-control" not in served["/queue"],
+   "19c3. assets keep their cache rule and no path gets two Cache-Control values joined")
 ok(open(os.path.join(out, "_redirects")).read().strip().endswith("200")
    and os.path.exists(os.path.join(out, "README.md")) and os.path.exists(os.path.join(out, "static", "logo.png")),
    "19d. _redirects, README and the logo ship in the build")
@@ -329,8 +377,9 @@ ok(r.returncode != 0 and "https" in r.stderr,
    "19e. a non-https API base is refused (Telegram only opens https web apps)")
 subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py"), ""], check=True, capture_output=True, timeout=60)
 ok('window.API_BASE' not in open(os.path.join(out, "index.html")).read()
+   and not os.path.exists(os.path.join(out, "static", "config.js"))
    and 'API_BASE + "/api/"' in open(os.path.join(out, "static", "app.js")).read(),
-   "19f. an empty base builds the same-origin variant (the bot serving the app itself needs no injection)")
+   "19f. an empty base builds the same-origin variant (the bot serving the app itself needs no config)")
 src_html = open(os.path.join(REPO, "webapp", "index.html")).read()
 ok('window.API_BASE' not in src_html,
    "19g. the webapp/ source stays untouched: only the build output carries the injected base")
@@ -352,12 +401,14 @@ ok(r.returncode != 0 and "BOT's" in r.stderr,
 r = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py")],
                    capture_output=True, text=True, timeout=60,
                    env=netlify_env({"BOT_API_URL": "https://vps.example.com"}))
-ok(r.returncode == 0 and 'window.API_BASE="https://vps.example.com"' in open(os.path.join(out, "index.html")).read(),
+ok(r.returncode == 0 and 'window.API_BASE="https://vps.example.com"'
+   in open(os.path.join(out, "static", "config.js")).read(),
    "19j. on Netlify the bot's address in BOT_API_URL builds cleanly (env var, not an argument)")
 r = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build_webapp.py")],
                    capture_output=True, text=True, timeout=60,
                    env=dict(os.environ, BOT_API_URL="https://env-bot.example.com"))
-ok(r.returncode == 0 and 'window.API_BASE="https://env-bot.example.com"' in open(os.path.join(out, "index.html")).read(),
+ok(r.returncode == 0 and 'window.API_BASE="https://env-bot.example.com"'
+   in open(os.path.join(out, "static", "config.js")).read(),
    "19k. locally, BOT_API_URL works as the default base (argument still wins when given)")
 nt = open(os.path.join(REPO, "netlify.toml")).read()
 ok("scripts/build_webapp.py" in nt and "webapp-dist" in nt,
