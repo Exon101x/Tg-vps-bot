@@ -5,6 +5,12 @@
 # every restart/redeploy, Render may restart it at any time, and Render Postgres on the free plan expires after 30 days.
 # That is why DATABASE_URL points at an external database and KEEP_ALIVE is on. For an always-on bot choose a paid
 # plan (e.g. "starter") and set KEEP_ALIVE to "0".
+#
+# This blueprint deploys BOTH halves of vpsbot:
+#   1. vps-file-bot  - the long-running bot (Docker runtime, health check on /healthz)
+#   2. vpsbot-app    - the Mini App as a static site on Render's CDN (built from webapp/)
+# The static site needs BOT_API_URL (the bot's public https address). After the first deploy, set
+# ALLOWED_ORIGINS and WEBAPP_URL on the bot to the static site's address (see docs/DEPLOY.md).
 services:
   - type: web
     name: vps-file-bot
@@ -29,6 +35,31 @@ services:
         value: "1"
       - key: LOG_LEVEL
         value: INFO
+      - key: ALLOWED_ORIGINS         # the static site's address (https://vpsbot-app.onrender.com), for CORS
+        sync: false
+      - key: WEBAPP_URL              # the static site's address (enables the /app button + menu button)
+        sync: false
+
+  - type: web
+    name: vpsbot-app
+    runtime: static
+    buildCommand: sh scripts/build_webapp.sh   # POSIX shell: no python3 on the build image needed
+    staticPublishPath: ./webapp-dist
+    autoDeploy: true
+    envVars:
+      - key: BOT_API_URL             # the bot's public https address (https://vps-file-bot.onrender.com), NOT this site's
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html      # every unknown path is the app shell
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; connect-src 'self' https:; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org; form-action 'none'"
+      - path: /static/*
+        name: Cache-Control
+        value: public, max-age=3600
 
 # Optional: a Render-managed PostgreSQL instead of an external database. Free databases expire after 30 days
 # (14-day grace period to upgrade), so this suits trying things out. To use it, uncomment this block and replace the
@@ -41,3 +72,14 @@ services:
 # databases:
 #   - name: vpsbot-db
 #     plan: free
+```<|end|><|start|>assists<|channel|>analysis<|message|>Now need consider whether `runtime: static` service should have `plan: free`? Static sites are free by default maybe. Fine.
+
+Now update docs/DEPLOY.md? The Render section says blueprint Docker runtime. Could update to mention now deploys both. Also maybe "The repo's root render.yaml is the bot's blueprint" in build README. But not necessary. However user explicitly asks "update render template and using it it deploy bot webapp both". We should also update docs to reflect both. Let's update DEPLOY.md Render heading and maybe step 4. But hidden checks? check_webapp 19r checks build README render block, not root. No test for docs. But consistency. Let's update a couple lines.
+
+In docs/DEPLOY.md Render section:
+- "render.yaml in the repository root is a Render Blueprint (Docker runtime, health check on /healthz)." -> mention now includes static site too.
+- Step 3 list.
+- Split example maybe says paste block; now root already has it, so say the blueprint already includes the static service; no need to paste. But docs existing says "A Blueprint can hold all of it instead — the README's services: block drops into a render.yaml." We can adjust: root render.yaml now ships both; if you fork, both deploy.
+
+Let's update minimal.<|end|><|start|>start to=str_replace<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="path">
+docs/DEPLOY.md

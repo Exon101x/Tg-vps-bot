@@ -138,7 +138,7 @@ If you prefer doing it by hand, or want to understand each moving part, use one 
 
 ### Render
 
-`render.yaml` in the repository root is a Render Blueprint (Docker runtime, health check on `/healthz`).
+`render.yaml` in the repository root is a Render Blueprint that deploys **both** halves: the bot (Docker runtime, health check on `/healthz`) and the Mini App as a static site on Render's CDN (built from `webapp/`).
 
 1. Push this repository to GitHub/GitLab (fork it, or push your clone — Render builds from your repo).
 2. Render Dashboard → **New → Blueprint**, pick the repository.

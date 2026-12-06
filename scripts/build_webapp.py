@@ -185,8 +185,8 @@ services:
         value: public, max-age=3600
 ```
 
-The repo's root `render.yaml` is the bot's blueprint and Render reads one blueprint per repo:
-paste this block into it (a second service) or configure the static site in the dashboard.
+The repo's root `render.yaml` now ships both services (bot + static app), so a fork deploys both at once.
+This block is the standalone static service for deploying only the app, or for customising the service:
 
 ## Your own nginx (on the same or another VPS)
 
