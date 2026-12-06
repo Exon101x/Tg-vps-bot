@@ -107,6 +107,19 @@ ok(deploy.verify_token("111:boom", base_url)[0] is None, "5c. a Telegram outage 
 ok(deploy.verify_token("111:good", "http://127.0.0.1:1", timeout=2)[0] is None, "5d. no network is 'not checked', not a failure")
 ok(deploy.check_database("sqlite:///" + os.path.join(tempfile.mkdtemp(), "t.db"))[0] is True, "5e. database check connects to SQLite")
 res = deploy.check_database("postgresql://u:p@127.0.0.1:1/db"); ok(res[0] is False and res[1], f"5f. an unreachable database is a clear failure ({res[1][:50]})")
+ok(deploy._database_modules("postgresql+psycopg2://u@h/db") == ("sqlalchemy", "psycopg2")
+   and deploy._database_modules("mongodb+srv://h/db") == ("pymongo",) and deploy._database_modules("mysql://u@h/db") == ("sqlalchemy", "pymysql")
+   and deploy._database_modules("weird://h") == (), "5g. every DATABASE_URL names the driver modules its backend imports")
+real_modules = deploy._database_modules
+deploy._database_modules = lambda url: ("no_such_db_module_xyz",)
+try:
+    res = deploy.check_database("sqlite:///" + os.path.join(tempfile.mkdtemp(), "t.db"))
+finally:
+    deploy._database_modules = real_modules
+ok(res[0] is None and "pip install -r requirements.txt" in res[1] and "no_such_db_module_xyz" in res[1],
+   "5h. missing drivers are 'not checked' with the install command, never a database failure")
+mig = subprocess.run([sys.executable, os.path.join(ROOT, "migrate.py"), "--help"], capture_output=True, text=True)
+ok(mig.returncode == 0 and "Copy everything from one database" in mig.stdout, "5i. migrate.py --help explains itself and exits 0")
 
 # ---- 6. --check
 env = tmp_env(); run(base + ["--env-file", env, "--target", "local"])

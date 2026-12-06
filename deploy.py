@@ -22,6 +22,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from importlib.util import find_spec
 
 try:
     import pwd
@@ -192,6 +193,30 @@ def verify_token(token, base="https://api.telegram.org", timeout=10):
         return None, f"could not reach Telegram ({getattr(e, 'reason', e)})"
 
 
+_DB_REQUIREMENTS = {"sqlalchemy": "SQLAlchemy", "psycopg2": "psycopg2-binary", "pymysql": "PyMySQL", "pymongo": "pymongo"}
+
+
+def _database_modules(url):
+    """The third-party modules a DATABASE_URL's backend imports. backends.py imports them lazily, so a
+    plain `import backends` succeeds on a bare host and the failure only shows up on first query."""
+    scheme = (url or "").split("://", 1)[0].split("+", 1)[0].lower()
+    if scheme.startswith("postgres"):
+        return ("sqlalchemy", "psycopg2")
+    if scheme.startswith(("mysql", "mariadb")):
+        return ("sqlalchemy", "pymysql")
+    if scheme.startswith("mongodb"):
+        return ("pymongo",)
+    if scheme == "sqlite":
+        return ("sqlalchemy",)
+    return ()
+
+
+def _missing_message(missing):
+    names = " and ".join(_DB_REQUIREMENTS.get(m, m) for m in missing)
+    return (f"{names} {'is' if len(missing) == 1 else 'are'} not installed (pip install -r requirements.txt), "
+            "so the database was not tested")
+
+
 def check_database(url):
     """(True, msg) | (False, reason) | (None, why it was not tested)."""
     sys.path.insert(0, HERE)
@@ -200,8 +225,16 @@ def check_database(url):
     except ImportError:
         return None, "database drivers are not installed yet (pip install -r requirements.txt), so it was not tested"
     try:
+        missing = [m for m in _database_modules(url) if find_spec(m) is None]
+    except (ImportError, ValueError):  # a broken module already in sys.modules
+        missing = []
+    if missing:
+        return None, _missing_message(missing)
+    try:
         open_backend(url).is_populated()
         return True, f"connected to {describe(url)}"
+    except ModuleNotFoundError as e:  # find_spec lied (a partially installed driver, a bad sys.path): still not a DB error
+        return None, _missing_message(((e.name or "a driver").split(".")[0],))
     except Exception as e:  # noqa: BLE001 - any driver error is a failed check
         return False, f"{type(e).__name__}: {str(e)[:180]}"
 

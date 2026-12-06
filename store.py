@@ -29,8 +29,10 @@ fernet = make_fernet(os.environ.get("SECRET_KEY", ""))
 URL = os.getenv("DATABASE_URL") or (f"sqlite:///{os.environ['BOT_DB']}" if os.getenv("BOT_DB") else "sqlite:///bot.db")
 
 
-def _connect(url, tries=int(os.getenv("DB_CONNECT_RETRIES", "10"))):
-    """Databases started alongside the bot (docker-compose, PaaS add-ons) are often not ready yet: wait for them."""
+def _connect(url, tries=None):
+    """Databases started alongside the bot (docker-compose, PaaS add-ons) are often not ready yet: wait for them.
+    The env var is read here, not as a default argument, so it still counts when .env is loaded after import."""
+    tries = tries or int(os.getenv("DB_CONNECT_RETRIES", "10"))
     for i in range(1, tries + 1):
         try:
             return open_backend(url)

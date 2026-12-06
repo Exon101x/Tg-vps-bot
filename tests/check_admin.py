@@ -130,6 +130,37 @@ for _ in range(100):
 ok(sent and sent[0] == ("hello everyone", ADMIN), "8d. the broadcast task runs with the admin's id")
 bot.broadcast = real_broadcast
 
+# ---------------------------------------------------------------- 6b. fire-and-forget tasks
+async def task_probe():
+    started = asyncio.Event()
+
+    async def slow():
+        started.set()
+        await asyncio.sleep(0.05)
+
+    t = webapi.spawn(slow())
+    held = t in webapi._TASKS
+    await started.wait()
+    await asyncio.sleep(0.1)
+    return held, t in webapi._TASKS
+held, gone = asyncio.run(task_probe())
+ok(held and not gone, "8e. a spawned background task is kept referenced while it runs, dropped once done")
+class FakeApp:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, uid, text):
+        self.sent.append((uid, text))
+real_app, real_get = webapi.APP, store.get_server
+fake_app = FakeApp()
+webapi.APP, store.get_server = fake_app, lambda uid, name: None
+try:
+    asyncio.run(webapi.send_to_chat(USER, "gone", "/tmp/x.iso", 0))
+finally:
+    webapi.APP, store.get_server = real_app, real_get
+ok(fake_app.sent and "server deleted" in fake_app.sent[0][1],
+   "8f. a web send whose server vanished reports it, instead of a coroutine nobody awaited")
+
 # ---------------------------------------------------------------- 7. rate limiter
 webapi.RATE = 5
 webapi._bucks.clear()

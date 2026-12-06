@@ -54,6 +54,24 @@ from util import clean_name, clean_path, env_int, human
 
 log = logging.getLogger("webapi")
 
+_TASKS = set()  # strong references to fire-and-forget tasks, see spawn()
+
+
+def spawn(coro):
+    """Run a coroutine in the background, holding a strong reference to its task. The event loop
+    keeps only a weak one, so an unreferenced task can be garbage-collected mid-run (and its
+    exception would disappear with it); dropping it on completion keeps the set from growing."""
+    task = asyncio.create_task(coro)
+    _TASKS.add(task)
+
+    def _done(t):
+        _TASKS.discard(t)
+        if not t.cancelled() and t.exception():
+            log.warning("background task failed: %r", t.exception())
+
+    task.add_done_callback(_done)
+    return task
+
 MAX_AGE = 24 * 3600          # initData older than a day is treated as stale
 MAX_JSON = 1024 * 1024       # request body cap for regular API routes
 CHUNK = 4 * 1024 * 1024      # upload chunk size the client uses
@@ -485,7 +503,7 @@ async def h_send(user, data):
     if not path:
         raise ApiError("path is required")
     vol = int_arg(data, "vol")
-    asyncio.create_task(send_to_chat(user["id"], c["name"], path, vol))
+    spawn(send_to_chat(user["id"], c["name"], path, vol))
     return {"queued": path, "note": "the file will arrive in your Telegram chat"}
 
 
@@ -510,7 +528,7 @@ async def send_to_chat(uid, name, path, vol_mb):
     try:
         c = store.get_server(uid, name)
         if not c:
-            return fail("server deleted")
+            return await fail("server deleted")
         size = await remote_do(c, lambda r: r.size(path))
         if not size:
             return await APP.send_message(uid, f"web: {path} is empty or missing")
@@ -550,7 +568,7 @@ async def h_fetch(user, data):
         q = shlex.quote
         cmd = (f"(command -v curl >/dev/null && curl -fLsS --retry 2 --max-time 3600 -o {q(name)} {q(url)}) "
                f"|| wget -q -O {q(name)} {q(url)}; ls -lh {q(name)}")
-        asyncio.create_task(_fetch_ssh(user["id"], c["name"], cmd))
+        spawn(_fetch_ssh(user["id"], c["name"], cmd))
         return {"queued": name, "note": f"{c['name']} is downloading {name} itself"}
     jid = store.add_job(user["id"], c["name"], user["id"], "http:" + url, name, name, 0)
     ENGINE.enqueue(jid)
@@ -877,7 +895,7 @@ async def h_admin_broadcast(user, data):
     if len(text) > 3500:
         raise ApiError("message too long (3500 characters max)")
     ids = store.user_ids()
-    asyncio.create_task(bot.broadcast(text, user["id"]))
+    spawn(bot.broadcast(text, user["id"]))
     store.log(user["id"], "admin", f"web: broadcast to {len(ids)} users")
     return {"queued": len(ids), "note": "sending now; the report arrives in your chat"}
 

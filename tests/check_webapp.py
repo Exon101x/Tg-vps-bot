@@ -495,6 +495,16 @@ ok("scripts/build_webapp.sh" in repo_doc and "scripts/build_webapp.sh" in deploy
    and "sh scripts/build_webapp.sh" in gen_doc
    and all("python3: not found" in doc for doc in (repo_doc, deploy_doc, gen_doc)),
    "19u. the python3-free build is the documented Render path, incl. what to do on `python3: not found`")
+
+# A bot-only deployment is the one path with no build at all: DEPLOY.md has to say that the app is
+# optional and name everything an unset WEBAPP_URL switches off, or people will hunt for a
+# static host they never needed.
+bot_only = re.search(r"## Bot only[^\n]*\n([\s\S]*?)\n## ", deploy_doc)
+bot_body = bot_only.group(1) if bot_only else ""
+ok(bool(bot_only) and "#bot-only-no-mini-app-no-static-site" in deploy_doc
+   and "WEBAPP_URL" in bot_body and "`/app` button" in bot_body and "menu button" in bot_body
+   and "UPI" in bot_body and "Crypto" in bot_body and "payment modes" in bot_body,
+   "19v. DEPLOY.md documents the bot-only deployment and everything an unset WEBAPP_URL turns off")
 nt = open(os.path.join(REPO, "netlify.toml")).read()
 ok("sh scripts/build_webapp.sh" in nt and 'publish = "webapp-dist"' in nt,
    "19l. netlify.toml builds webapp-dist with the python3-free shell build")

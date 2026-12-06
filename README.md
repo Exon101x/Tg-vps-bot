@@ -368,7 +368,7 @@ healthcheck.py    Docker HEALTHCHECK helper
 Dockerfile, docker-compose.yml, render.yaml, heroku.yml, Procfile, deploy/vpsbot.service
 assets/           banner.svg (README), logo.jpg (bot avatar / app icon), banner.jpg (wide hero)
 tests/            18 check scripts run by pytest: local FTP + SSH servers, in-memory
-                  databases, 24 security + 22 big-file + 111 mini-app + 40 admin + 29 state checks
+                  databases, 24 security + 22 big-file + 112 mini-app + 42 admin + 29 state checks
 docs/             COMMANDS.md, CONFIG.md, DEPLOY.md, ARCHITECTURE.md
 ```
 

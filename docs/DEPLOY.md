@@ -28,6 +28,7 @@ IP, no domain and no webhook. Anything that runs a Docker image or Python 3.10+ 
 - [Sessions, locking and restarts](#sessions-locking-and-restarts)
 - [From a bare VPS to https://bot.example.com](#from-a-bare-vps-to-httpsbotexamplecom)
 - [HTTPS for the Mini App](#https-for-the-mini-app)
+- [Bot only: no Mini App, no static site](#bot-only-no-mini-app-no-static-site)
 - [Hosting the Mini App elsewhere](#hosting-the-mini-app-elsewhere)
   - [Split example: Mini App on Render, bot on your VPS](#split-example-mini-app-on-render-bot-on-your-vps)
 - [Troubleshooting](#troubleshooting)
@@ -519,6 +520,27 @@ from the chat; the button just isn't there.
 Notes: keep-alive pings (`KEEP_ALIVE_URL`) can point at the same URL. If a firewall sits in front, allow
 the proxy to reach `HEALTH_PORT`. Uploads through the app are capped by `WEB_MAX_MB` (default 4096) and
 staged in the temp directory, so leave some disk headroom on the bot's host.
+
+## Bot only: no Mini App, no static site
+
+The Mini App is optional. The bot is one long-running process (`python bot.py`, the `Procfile`
+worker, `render.yaml`, or the Docker image) and nothing in it needs a second deployment: skip
+every step under *Hosting the Mini App elsewhere*, leave `WEBAPP_URL` and `ALLOWED_ORIGINS`
+unset, and deploy the bot exactly as [Step 4](#step-4--deploy) describes. `webapp-dist/` and
+`netlify.toml` belong to static hosts only — with no site connected they are never read, and an
+unset `WEBAPP_URL` means the bot never advertises an app it does not have.
+
+What leaving `WEBAPP_URL` unset turns off:
+
+* **the `/app` button** — the command still answers, explaining how to enable the app;
+* **the Telegram chat menu button** — it is only set when `WEBAPP_URL` starts with `https://`;
+* **the UPI-gateway and Crypto auto-confirm payment modes** — both need an inbound webhook
+  (`{WEBAPP_URL}/pay/upigw/cb`, `{WEBAPP_URL}/pay/cryptapi/cb`), so they stay off.
+
+Everything else — servers, files, shell, uploads, stats, manual payment marking — works from the
+chat alone. If you change your mind later there is nothing to rebuild here: set `WEBAPP_URL` to
+the bot's own public HTTPS address and the bot serves the app at `/app` itself
+([HTTPS for the Mini App](#https-for-the-mini-app)).
 
 ## Hosting the Mini App elsewhere
 

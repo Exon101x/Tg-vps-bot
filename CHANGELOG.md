@@ -21,6 +21,24 @@
   the same serving files with nothing but a POSIX shell (checked byte-identical to the Python
   build, same-origin variant included) and is the documented Render build command; a build log
   saying `python3: not found` is answered in the README, DEPLOY.md and the generated README.
+* **Bot-only deployment**: DEPLOY.md documents skipping the static site entirely — `WEBAPP_URL`
+  left unset — and what that turns off: the `/app` button, the chat menu button, and the UPI and
+  Crypto auto-confirm payment modes.
+* **Background tasks the event loop could lose**: the Mini App's send, SSH-fetch and broadcast
+  routes started work with a bare `asyncio.create_task`, and the loop only keeps a weak
+  reference to a task — a long send could be garbage-collected mid-run, its exception
+  disappearing with it. They go through `spawn()`, which holds the reference until the task
+  finishes and logs a failure.
+* **A web send whose server was deleted** returned the `fail(...)` coroutine without awaiting
+  it, so the "server deleted" notice never reached the chat. It is awaited now.
+* **Smaller fixes**: `DB_CONNECT_RETRIES` is read when a connection is attempted, not as a
+  default argument evaluated at import (so a value from `.env` counts); `migrate.py --help`
+  explains itself and exits 0 instead of 1; the admin overview no longer computes a total it
+  never shows.
+* **`deploy.py` on a host without the drivers**: `backends.py` imports SQLAlchemy/pymongo lazily, so
+  the database check on a bare host printed `FAILED: ModuleNotFoundError: No module named
+  'sqlalchemy'` and aborted the wizard. It now names the missing requirement(s) and the install
+  command, and reports "not checked" rather than a failure — the database was never the problem.
 * **Netlify deploy previews**: `netlify.toml` now builds with the shell script (no `python3`
   needed) and gives pull-request previews a placeholder `BOT_API_URL`, so a PR no longer shows
   three red "Deploy failed" checks; production still refuses a missing or self-pointing base.

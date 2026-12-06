@@ -1327,7 +1327,7 @@ def admin_overview_text():
     users_total, users_banned = store.user_counts()
     servers, monitored = store.server_counts()
     states = store.jobs_by_state()
-    done_n, done_b = store.global_jobs(("done",))
+    done_b = store.global_jobs(("done",))[1]
     day_n, day_b = store.global_jobs(("done",), since=now - 86400)
     up = now - int(STARTED)
     stage_files, stage_bytes = webapi.staging_stats()

@@ -53,7 +53,7 @@ bad = 0; cases = 0
 for off in offsets:
     for step in (777, 65536, -1):
         msgs = [Msg(p) for p in parts]; cl = Client(msgs); seen = []
-        r = sources.MultiTgReader(cl, msgs, loop, off, lambda pos, tot: seen.append((pos, tot)), lambda: False)
+        r = sources.MultiTgReader(cl, msgs, loop, off, lambda pos, tot, seen=seen: seen.append((pos, tot)), lambda: False)
         out = bytearray()
         while (d := r.read(step)): out += d
         r.close(); cases += 1
