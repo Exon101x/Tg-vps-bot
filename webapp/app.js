@@ -8,7 +8,7 @@ const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
 const tg = window.Telegram && window.Telegram.WebApp;
-const INIT = tg ? tg.initData : "";
+const INIT = (tg && tg.initData) ? tg.initData : "";
 if (tg) { tg.ready(); tg.expand(); }
 applyTheme();
 
@@ -175,7 +175,7 @@ async function boot() {
   applyCredit(ME.credit);
   $("#srv-chip").innerHTML = ME.active ? "<b></b>" + esc(ME.active) : "no server";
   if (ME.admin) $("#tab-admin").classList.remove("hidden");
-  if (!ME.active) { showTab("servers"); } else { showTab("files"); loadFiles(); }
+  if (!ME.active) { showTab("servers"); } else { showTab("files"); }
 }
 
 function showJoinGate(e) {
@@ -256,10 +256,11 @@ async function loadFiles() {
   } catch (e) { swap(box, emptyState("alert", e.message)); return; }
   state.cwd = r.cwd;
   $("#cwd").textContent = r.cwd || "/";
-  $("#srv-chip").innerHTML = "<b></b>" + esc(ME.active);
+  try { ME = await api("me"); } catch (e) { /* keep the previous ME; the chip below degrades gracefully */ }
+  $("#srv-chip").innerHTML = (ME && ME.active) ? "<b></b>" + esc(ME.active) : "no server";
   const list = el("div", "list");
-  if (!r.rows.length) list.appendChild(emptyState("folder", "This directory is empty"));
-  r.rows.forEach((row) => list.appendChild(fileRow(row)));
+  if (!r.rows || !r.rows.length) list.appendChild(emptyState("folder", "This directory is empty"));
+  (r.rows || []).forEach((row) => list.appendChild(fileRow(row)));
   swap(box, list);
 }
 
@@ -311,13 +312,13 @@ async function openDir(name) {
   try {
     const r = await api("cd", { path: name });
     state.cwd = r.cwd;
-    ME = await api("me");
+    try { ME = await api("me"); } catch (e) { /* non-fatal */ }
     loadFiles();
   } catch (e) { toast(e.message, true); }
 }
 
 $("#up-dir").onclick = async () => {
-  try { const r = await api("cd", { path: ".." }); state.cwd = r.cwd; ME = await api("me"); loadFiles(); }
+  try { const r = await api("cd", { path: ".." }); state.cwd = r.cwd; try { ME = await api("me"); } catch (e) {} loadFiles(); }
   catch (e) { toast(e.message, true); }
 };
 
@@ -370,6 +371,7 @@ $("#file").onchange = async (e) => {
   $("#progress").classList.remove("hidden");
   const fill = $("#progress-fill"), text = $("#progress-text"),
         name = $("#progress-name"), pct = $("#progress-pct");
+  fill.style.width = "0%";
   name.textContent = f.name;
   pct.textContent = "0%";
   let sent = 0;
@@ -428,10 +430,11 @@ $("#fetch-btn").onclick = () => {
 async function renderServers() {
   const box = $("#serverlist");
   swap(box, skelRows(3));
-  ME = await api("me");
+  try { ME = await api("me"); } catch (e) { swap(box, emptyState("alert", e.message)); return; }
   const list = el("div", "list");
   if (!ME.servers.length) list.appendChild(emptyState("server", "No servers yet. Add one below - it becomes active."));
   ME.servers.forEach((s) => list.appendChild(serverRow(s)));
+  $("#srv-chip").innerHTML = ME.active ? "<b></b>" + esc(ME.active) : "no server";
   swap(box, list);
 }
 
@@ -536,7 +539,8 @@ async function runTerm(force) {
     return;
   }
   if (r.out) out.appendChild(el("div", null, r.out + (r.rc ? "\n[exit " + r.rc + "]" : "")));
-  ME = await api("me");
+  try { ME = await api("me"); $("#srv-chip").innerHTML = (ME && ME.active) ? "<b></b>" + esc(ME.active) : "no server"; }
+  catch (e) { /* the command already ran; a failed refresh is not fatal */ }
   if (state.tab === "files") loadFiles();
   out.scrollTop = out.scrollHeight;
 }
@@ -613,8 +617,8 @@ async function loadJobs() {
   try { r = await api("jobs", {}); }
   catch (e) { swap(box, emptyState("alert", e.message)); return; }
   const list = el("div", "list");
-  if (!r.jobs.length) list.appendChild(emptyState("inbox", "No upload jobs yet. Files you send to the bot or upload here appear in this queue."));
-  r.jobs.forEach((j) => {
+  if (!r.jobs || !r.jobs.length) list.appendChild(emptyState("inbox", "No upload jobs yet. Files you send to the bot or upload here appear in this queue."));
+  (r.jobs || []).forEach((j) => {
     const row = el("div", "row");
     const mid = el("div", "grow");
     const [label, cls] = STATE_LABEL[j.state] || [j.state, "dim"];
@@ -652,7 +656,8 @@ async function loadAudit() {
   try {
     const r = await api("audit", {});
     const box = $("#audit");
-    box.textContent = r.rows.map((a) => new Date(a.ts * 1000).toISOString().slice(5, 16).replace("T", " ") + "  [" + a.server + "] " + a.action).join("\n") || "(nothing yet)";
+    const rows = r.rows || [];
+    box.textContent = rows.map((a) => new Date((a.ts || 0) * 1000).toISOString().slice(5, 16).replace("T", " ") + "  [" + (a.server || "") + "] " + (a.action || "")).join("\n") || "(nothing yet)";
   } catch (e) { /* the audit tab shows it on open */ }
 }
 
@@ -677,6 +682,7 @@ async function loadHosting() {
 function renderCurrentPlan(d) {
   const box = $("#host-current");
   box.innerHTML = "";
+  if (!d || !d.current) { box.appendChild(emptyState("alert", "could not load plan")); return; }
   const cur = d.current;
   const c = el("div", "card plan-cur");
   c.appendChild(el("h3", null, "Your plan — " + cur.name + (cur.free ? "" : " \u00b7 " + d.days_left + "d left")));
@@ -691,7 +697,7 @@ function renderCurrentPlan(d) {
 function renderPlans(d) {
   const box = $("#plan-list");
   box.innerHTML = "";
-  d.plans.forEach((p) => {
+  (d.plans || []).forEach((p) => {
     const c = el("div", "plan" + (p.current ? " current" : ""));
     if (p.tag) c.appendChild(el("span", "p-tag", p.tag));
     c.appendChild(el("div", "p-name", p.name + (p.current ? "  \u2713" : "")));
@@ -746,7 +752,10 @@ function copyChip(label, value) {
   v.style.wordBreak = "break-all";
   mid.appendChild(v);
   const b = el("button", "btn small", "copy");
-  b.onclick = () => navigator.clipboard.writeText(value).then(() => toast("copied"), () => {});
+  b.onclick = () => {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) { toast("copy not available", true); return; }
+    navigator.clipboard.writeText(value).then(() => toast("copied"), () => toast("copy failed", true));
+  };
   c.appendChild(mid); c.appendChild(b);
   return c;
 }
@@ -823,7 +832,7 @@ $("#pay-send").onclick = async () => {
 function renderOrders(orders) {
   const box = $("#order-list");
   box.innerHTML = "";
-  if (!orders.length) { box.appendChild(emptyState("inbox", "No orders yet. Pick a plan — this lists them.")); return; }
+  if (!orders || !orders.length) { box.appendChild(emptyState("inbox", "No orders yet. Pick a plan — this lists them.")); return; }
   orders.forEach((o) => {
     const row = el("div", "row");
     const mid = el("div", "grow");
@@ -841,7 +850,7 @@ function renderOrders(orders) {
 function renderVps(vps) {
   const box = $("#vps-list");
   box.innerHTML = "";
-  if (!vps.length) {
+  if (!vps || !vps.length) {
     box.appendChild(emptyState("layers", "No VPS yet. Plans marked “VPS” include real SSH instances — buy one and host your own bots 24/7."));
     return;
   }
@@ -902,7 +911,7 @@ async function loadAdmin() {
 function renderAdminOrders(d) {
   const box = $("#adm-orders");
   box.innerHTML = "";
-  if (!d.orders.length) { box.appendChild(emptyState("inbox", "No open orders — buyers land here the moment they confirm a payment.")); return; }
+  if (!d.orders || !d.orders.length) { box.appendChild(emptyState("inbox", "No open orders — buyers land here the moment they confirm a payment.")); return; }
   d.orders.forEach((o) => {
     const row = el("div", "row");
     const mid = el("div", "grow");
@@ -953,18 +962,24 @@ function renderAdminOverview(d) {
   const box = $("#adm-cards");
   box.innerHTML = "";
   const add = (ic, k, v) => box.appendChild(statCard(ic, k, v));
-  add("users", "users" + (d.users.banned ? " \u00b7 " + d.users.banned + " banned" : ""), d.users.total);
-  add("server", "servers \u00b7 " + d.servers.monitored + " watched", d.servers.total);
-  add("check", "uploads done", d.jobs.done || 0);
-  add("down", "moved", human(d.done.total[1] || 0));
-  add("chart", "today", (d.done.day[0] || 0) + " \u00b7 " + human(d.done.day[1] || 0));
+  const _users = d.users || { banned: 0, total: 0 };
+  add("users", "users" + (_users.banned ? " \u00b7 " + _users.banned + " banned" : ""), _users.total);
+  const _servers = d.servers || { monitored: 0, total: 0 };
+  add("server", "servers \u00b7 " + _servers.monitored + " watched", _servers.total);
+  add("check", "uploads done", (d.jobs && d.jobs.done) || 0);
+  add("down", "moved", human((d.done && d.done.total && d.done.total[1]) || 0));
+  const _day = (d.done && d.done.day) || [0, 0];
+  add("chart", "today", (_day[0] || 0) + " \u00b7 " + human(_day[1] || 0));
   add("clock", "queued / running", (d.jobs.queued || 0) + " / " + (d.jobs.running || 0));
   add("alert", "failed", d.jobs.failed || 0);
-  add("gauge", "uptime", fmtUptime(d.bot.uptime));
-  add("db", "database", d.bot.database);
-  add("shield", "force-sub", d.bot.force_sub);
-  add("layers", "staged", d.staging.files + " \u00b7 " + human(d.staging.bytes || 0));
-  add("chart", "today / 7d", (d.done.day[0] || 0) + " / " + (d.done.week[0] || 0));
+  const _bot = d.bot || {};
+  add("gauge", "uptime", fmtUptime(_bot.uptime));
+  add("db", "database", _bot.database || "?");
+  add("shield", "force-sub", _bot.force_sub || "off");
+  const _staging = d.staging || { files: 0, bytes: 0 };
+  add("layers", "staged", _staging.files + " \u00b7 " + human(_staging.bytes || 0));
+  const _week = (d.done && d.done.week) || [0, 0];
+  add("chart", "today / 7d", (_day[0] || 0) + " / " + (_week[0] || 0));
   if (d.subs) {
     add("mega", "subs active", (d.subs.subs_active || 0) + (d.subs.subs_expired ? " (" + d.subs.subs_expired + " lapsed)" : ""));
     add("check", "revenue", d.subs.revenue || "0");
@@ -980,7 +995,7 @@ function renderAdminOverview(d) {
 function renderAdminUsers(d) {
   const box = $("#adm-users");
   box.innerHTML = "";
-  if (!d.users.length) { box.appendChild(emptyState("users", "No known users yet.")); return; }
+  if (!d.users || !d.users.length) { box.appendChild(emptyState("users", "No known users yet.")); return; }
   d.users.forEach((u) => {
     const row = el("div", "row");
     const av = el("div", "avatar a" + (u.uid % 6), (u.username || u.name || "u").slice(0, 1).toUpperCase());
@@ -1017,8 +1032,9 @@ async function sheetAdminUser(uid) {
   const u = d.user;
   c.appendChild(el("h3", null, (u.username ? "@" + u.username : u.name || "user") + " (" + u.uid + ")" + (u.banned ? " - BANNED" : "")));
   c.appendChild(el("div", "dim", "joined " + new Date(u.joined * 1000).toISOString().slice(0, 10) + " - seen " + timeAgo(u.last_seen)));
-  c.appendChild(el("div", null, "uploads: " + d.usage.today[0] + " today (" + human(d.usage.today[1]) + "), " + d.usage.week[0] + " in 7 days (" + human(d.usage.week[1]) + ")"));
-  c.appendChild(el("div", null, "waiting/running " + d.usage.pending + " - failed " + d.usage.failed));
+  const usg = d.usage || { today: [0, 0], week: [0, 0], pending: 0, failed: 0 };
+  c.appendChild(el("div", null, "uploads: " + (usg.today[0] || 0) + " today (" + human(usg.today[1] || 0) + "), " + (usg.week[0] || 0) + " in 7 days (" + human(usg.week[1] || 0) + ")"));
+  c.appendChild(el("div", null, "waiting/running " + (usg.pending || 0) + " - failed " + (usg.failed || 0)));
   c.appendChild(el("div", "dim", "servers: " + (d.servers.length ? d.servers.map((s) => s.name + " (" + s.scheme + "://" + s.host + ")").join(", ") : "none")));
   const acts = (d.audit || []).map((a) => new Date(a.ts * 1000).toISOString().slice(5, 16).replace("T", " ") + "  [" + a.server + "] " + a.action).join("\n");
   if (acts) {
