@@ -3,7 +3,7 @@
 pyrogram==2.0.106
 tgcrypto==1.2.5
 paramiko==5.1.0
-cryptography==50.0.2
+cryptography==51.0.1
 python-dotenv==1.2.4
 # SQLAlchemy 2.1 and pymongo 4.19 dropped Python 3.10; 3.10 keeps the last compatible line
 SQLAlchemy==2.1.9; python_version >= "3.11"
