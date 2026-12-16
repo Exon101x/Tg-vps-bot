@@ -37,7 +37,7 @@ services:
         value: INFO
       - key: ALLOWED_ORIGINS         # the static site's address (https://vpsbot-app.onrender.com), for CORS
         sync: false
-      - key: WEBAPP_URL              # the static site's address (enables the /app button + menu button)
+      - key: WEBAPP_URL              # optional: the bot's own https URL is used when this is unset (its /app); set the static site's address to point the menu button there
         sync: false
 
   - type: web

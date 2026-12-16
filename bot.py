@@ -98,7 +98,11 @@ MEM_ALERT = env_int("MEM_ALERT", 90, lo=1, hi=100)
 MAX_FETCH = env_int("MAX_FETCH_MB", 0, lo=0) * 1024 * 1024  # 0 = no limit for /fetch downloads
 TG_MAX = env_int("TG_MAX_MB", 1900, lo=1) * 1024 * 1024  # largest single file /get sends; Telegram allows 2 GB for bots
 TG_IN_MAX = 4 * 1024 ** 3  # the biggest file Telegram itself can carry (Premium accounts upload up to 4 GB): 2-4 GB files stream directly, no volumes needed
-WEBAPP_URL = os.getenv("WEBAPP_URL", "").rstrip("/")  # public HTTPS address of the mini app (the /app button and the menu button)
+# Public HTTPS address of the Mini App (the /app button and the menu button). The bot serves the
+# app itself on Render, so the address Render gives the service (RENDER_EXTERNAL_URL) is the
+# default there. Set WEBAPP_URL to an empty value to keep the app unadvertised, or to a static
+# host's address when the app lives elsewhere.
+WEBAPP_URL = os.getenv("WEBAPP_URL", os.getenv("RENDER_EXTERNAL_URL", "")).rstrip("/")
 
 DEFAULT_PORTS = {"ftp": 21, "ftps": 21, "ssh": 22}
 NAME_RE = re.compile(r"[\w.-]{1,24}")

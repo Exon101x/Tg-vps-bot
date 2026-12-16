@@ -157,6 +157,11 @@ If you prefer doing it by hand, or want to understand each moving part, use one 
    `/about` to confirm it is alive — the full checklist is in
    [Step 5 — Verify the deployment](#step-5--verify-the-deployment).
 
+   The bot serves the Mini App itself at `/app`, and on Render `WEBAPP_URL` defaults to the service's
+   own HTTPS URL, so the `/app` button and the chat menu button work after the first deploy. Set
+   `WEBAPP_URL` in the Environment tab only to point the button at a static host instead
+   ([Hosting the Mini App elsewhere](#hosting-the-mini-app-elsewhere)).
+
 #### Free plan: what to expect (from Render's docs, render.com/docs/free)
 
 * **It sleeps after 15 minutes without inbound traffic**, which would take the bot offline. The blueprint
@@ -526,7 +531,9 @@ staged in the temp directory, so leave some disk headroom on the bot's host.
 The Mini App is optional. The bot is one long-running process (`python bot.py`, the `Procfile`
 worker, `render.yaml`, or the Docker image) and nothing in it needs a second deployment: skip
 every step under *Hosting the Mini App elsewhere*, leave `WEBAPP_URL` and `ALLOWED_ORIGINS`
-unset, and deploy the bot exactly as [Step 4](#step-4--deploy) describes. `webapp-dist/` and
+unset, and deploy the bot exactly as [Step 4](#step-4--deploy) describes. On Render the bot uses the
+service's own URL as `WEBAPP_URL` (it serves the app itself); set `WEBAPP_URL` to an empty value if
+the app should stay unadvertised. `webapp-dist/` and
 `netlify.toml` belong to static hosts only — with no site connected they are never read, and an
 unset `WEBAPP_URL` means the bot never advertises an app it does not have.
 
