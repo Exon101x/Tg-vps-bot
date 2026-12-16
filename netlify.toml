@@ -17,6 +17,13 @@
   command = "sh scripts/build_webapp.sh"
   publish = "webapp-dist"
 
+# The bot this repository's own site calls. Without it the build stops (the app would call
+# the static site instead of the bot), which is what failed every deploy of this site.
+# A fork points this at its own bot; a BOT_API_URL in Site settings -> Environment
+# variables overrides this value.
+[build.environment]
+  BOT_API_URL = "https://vps-file-bot.onrender.com"
+
 # Every pull request gets a deploy preview, and a preview cannot know the bot's address.
 # Without a base the build refuses to ship an app that would call the CDN, so every PR
 # showed a failed deploy; a placeholder keeps previews building. Set BOT_API_URL for a

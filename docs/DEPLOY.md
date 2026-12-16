@@ -585,9 +585,11 @@ origin the app is opened from.
    * **Netlify, drag and drop**: drag the folder onto https://app.netlify.com/drop, or
      `netlify deploy --dir webapp-dist`.
    * **Netlify, connected to the repo** (redeploys on every push): the committed `netlify.toml`
-     builds `webapp-dist/` itself. In Netlify: **Add new site → Import an existing project →
-     GitHub → this repo**, then set one environment variable in *Site settings → Environment
-     variables*:
+     builds `webapp-dist/` itself. It also carries the address of this repository's own site's
+     bot (`https://vps-file-bot.onrender.com`) in `[build.environment]`, so this deployment
+     builds without any dashboard setup. **A fork changes that line to its own bot**, or sets
+     the variable in Netlify instead — *Site settings → Environment variables* wins over the
+     file:
 
      ```
      BOT_API_URL = https://vps.example.com     # the bot's public HTTPS address (not the site's)
