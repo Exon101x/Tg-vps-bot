@@ -103,6 +103,22 @@ TG_IN_MAX = 4 * 1024 ** 3  # the biggest file Telegram itself can carry (Premium
 # default there. Set WEBAPP_URL to an empty value to keep the app unadvertised, or to a static
 # host's address when the app lives elsewhere.
 WEBAPP_URL = os.getenv("WEBAPP_URL", os.getenv("RENDER_EXTERNAL_URL", "")).rstrip("/")
+if WEBAPP_URL.endswith("/app"):  # the page was given; webhook paths and CORS need the origin
+    WEBAPP_URL = WEBAPP_URL[:-len("/app")]
+
+
+def mini_app_page(base):
+    """The page Telegram opens. The bot answers the root of its own address with {"status": "ok"}
+    (health checks) and serves the app under /app, so that path is added. A static host serves the
+    app at its root and is listed in ALLOWED_ORIGINS, so its address is used as given."""
+    base = (base or "").rstrip("/")
+    if not base or base.endswith("/app"):
+        return base
+    origins = {o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()}
+    return base if base in origins else base + "/app"
+
+
+APP_URL = mini_app_page(WEBAPP_URL)  # the Mini App page itself, for the buttons and the menu button
 
 DEFAULT_PORTS = {"ftp": 21, "ftps": 21, "ssh": 22}
 NAME_RE = re.compile(r"[\w.-]{1,24}")
@@ -279,7 +295,7 @@ def start_kb():
     web-app button when WEBAPP_URL is live, a how-to-enable page otherwise."""
     rows = [[Btn("🧭 Commands", callback_data="help:menu"), Btn("🧩 More", callback_data="pl:plans")],
             [Btn("🚀 My VPS", callback_data="pl:vps"), Btn("👤 My plan", callback_data="pl:sub")],
-            [Btn("📱 Open the Mini App", web_app=WebAppInfo(url=WEBAPP_URL)) if WEBAPP_URL.startswith("https://")
+            [Btn("📱 Open the Mini App", web_app=WebAppInfo(url=APP_URL)) if APP_URL.startswith("https://")
              else Btn("📱 Mini App — how to enable", callback_data="help:app")]]
     return InlineKeyboardMarkup(rows)
 
@@ -848,9 +864,9 @@ async def help_cmd(_, m):
 @app.on_message(auth & filters.command("app"))
 async def app_cmd(_, m):
     """Open the Mini App: the web UI the bot serves on its own HTTP port."""
-    if WEBAPP_URL.startswith("https://"):
+    if APP_URL.startswith("https://"):
         await m.reply("📱 vpsbot Mini App: your servers, files, a shell console and VPS stats, right inside Telegram.",
-                      reply_markup=InlineKeyboardMarkup([[Btn("📱 Open the app", web_app=WebAppInfo(url=WEBAPP_URL))]]))
+                      reply_markup=InlineKeyboardMarkup([[Btn("📱 Open the app", web_app=WebAppInfo(url=APP_URL))]]))
     else:
         await m.reply(
             "The Mini App is served by the bot itself, but Telegram only opens web apps from an HTTPS address.\n"
@@ -1356,7 +1372,7 @@ def admin_overview_text():
                 ("app staging", f"{stage_files} file(s), {human(stage_bytes)}")]),
         "",
         kvrows([("force-sub", FORCE_SUB_LABEL or "off"),
-                ("Mini App", WEBAPP_URL or "off")]),
+                ("Mini App", APP_URL or "off")]),
     ]
     st = subscriptions.stats()
     per_plan = ", ".join(f"{subscriptions.plan(k).name if subscriptions.plan(k) else k} {v}"
@@ -2509,9 +2525,9 @@ async def main():
     for uid in ALLOWED:  # seed the admin panel's user list even before anyone says /start
         store.touch_user(uid)
     await app.set_bot_commands([BotCommand(c, d) for c, d in COMMANDS])
-    if WEBAPP_URL.startswith("https://"):  # the menu button opens the Mini App from any chat
+    if APP_URL.startswith("https://"):  # the menu button opens the Mini App from any chat
         try:
-            await app.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Open app", web_app=WebAppInfo(url=WEBAPP_URL)))
+            await app.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Open app", web_app=WebAppInfo(url=APP_URL)))
         except Exception as e:
             logging.warning("could not set the menu button: %s", e)
     engine.start()  # resume anything that was queued when the bot last stopped

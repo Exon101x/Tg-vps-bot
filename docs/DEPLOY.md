@@ -629,7 +629,8 @@ origin the app is opened from.
 
    `WEBAPP_URL` origins are always allowed, so the two usually hold the same value;
    `ALLOWED_ORIGINS` exists for the extra case (custom domains, preview deployments).
-   Restart the bot after changing them.
+   Restart the bot after changing them. Because the address is in `ALLOWED_ORIGINS`, the buttons
+   open the static host's root — that is where the app is. A bot-served address gets `/app` added.
 
 ### Split example: Mini App on Render, bot on your VPS
 
@@ -729,6 +730,7 @@ diagnosis** — `docker compose logs bot` / `journalctl -u vpsbot` / the PaaS lo
 | Uploads stuck in `queued` | A previous copy was stopped mid-upload; the queue resumes on start. `/queue` → **Retry failed** for the red ones. Still stuck → `/stop all`, then re-send |
 | Upload fails at 2 GB on FTP | Telegram caps what it *sends the bot* at 2 GB without Premium — split with `/multi` + `/done` (the bot joins volumes while streaming, no extra disk needed) |
 | Mini App opens blank / "how to enable" | `WEBAPP_URL` missing or not HTTPS. Set it to the bot's public HTTPS address; on your own VPS proxy `HEALTH_BIND=127.0.0.1` through nginx/Caddy first |
+| The app button shows `{"status":"ok"}` | The buttons open `<WEBAPP_URL>/app`, but that address was listed in `ALLOWED_ORIGINS` as if a static host served it at the root, or `WEBAPP_URL` has a wrong path. Point `WEBAPP_URL` at the bot's own address, or clear `ALLOWED_ORIGINS` when the bot serves the app |
 | Mini App (on a static host) loads but every action fails | The app's origin is not allowlisted on the bot: set `ALLOWED_ORIGINS` to the static host's address (scheme + host, no path) and rebuild `webapp-dist/` with the bot's correct address if it changed |
 | Mini App sign-in fails | The app must be opened from Telegram (the `/app` button), not a browser tab — the signature comes from Telegram's client. Clock skew > 5 min also breaks it: sync time (`timedatectl status`) |
 | Payments not auto-activating | Gateway webhook did not arrive. Check the gateway's dashboard; the bot also self-heals via a polling backstop. For CryptAPI, the `WEBAPP_URL` domain must be verified once at cryptapi.io |
