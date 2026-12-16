@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Chat cards Telegram refused to send**: the manual's section pages and the `/admin` panel
+  write placeholders as they are typed (`/get <path>`, `/admin user <id>`), and Telegram's HTML
+  parser rejects an unknown start tag — the whole message was dropped, so the button looked dead.
+  Only the cards' own `<b>` markers stay unescaped now (`safe_html`), and `/help all` goes out as
+  plain text instead of showing literal `<b>` tags. The `/start` card's second button now says
+  **Plans**, which is the screen it opens.
 * **Mini App under its own CSP**: the static-hosting build injected `window.API_BASE` as an
   inline `<script>`, which the CSP it ships (`script-src 'self'`) blocks — the app fell back
   to its own static origin and every API call failed. The base is now `static/config.js`,

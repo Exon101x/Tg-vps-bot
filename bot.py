@@ -268,7 +268,28 @@ def help_fill(text):
     return text.replace("{REPO_URL}", REPO_URL).replace("{DEV_LINE}", f"Developer: @{DEV_CHANNEL}" if DEV_CHANNEL else "")
 
 
+_BOLD = re.compile(r"</?b>")
+
+
+def safe_html(text):
+    """Make a card safe for Telegram's HTML parse mode.
+
+    The manual and the admin panel write placeholders the way commands are typed - /get <path>,
+    /admin user <id>, /sh <cmd>. Telegram rejects the whole message on an unknown tag, so the
+    card never arrives and the button looks dead. Only the cards' own <b>/</b> markers stay
+    unescaped here; every other angle bracket is sent as text and shows as typed."""
+    out, last = [], 0
+    for m in _BOLD.finditer(text):
+        out.append(text[last:m.start()].replace("<", "&lt;").replace(">", "&gt;"))
+        out.append(m.group(0))
+        last = m.end()
+    out.append(text[last:].replace("<", "&lt;").replace(">", "&gt;"))
+    return "".join(out)
+
+
 HELP = help_fill("\n\n\n".join(f"{title}\n{body.strip()}" for title, _blurb, body in HELP_SECTIONS.values()))
+# /help all goes out as one plain text (split by reply_long): its <b> markers would show as tags
+HELP_PLAIN = _BOLD.sub("", HELP)
 
 
 def welcome_text(first_name=""):
@@ -293,7 +314,7 @@ def welcome_text(first_name=""):
 def start_kb():
     """The /start card's buttons: the manual, plans, your VPS - and the Mini App as a real
     web-app button when WEBAPP_URL is live, a how-to-enable page otherwise."""
-    rows = [[Btn("🧭 Commands", callback_data="help:menu"), Btn("🧩 More", callback_data="pl:plans")],
+    rows = [[Btn("🧭 Commands", callback_data="help:menu"), Btn("💳 Plans", callback_data="pl:plans")],
             [Btn("🚀 My VPS", callback_data="pl:vps"), Btn("👤 My plan", callback_data="pl:sub")],
             [Btn("📱 Open the Mini App", web_app=WebAppInfo(url=APP_URL)) if APP_URL.startswith("https://")
              else Btn("📱 Mini App — how to enable", callback_data="help:app")]]
@@ -322,7 +343,7 @@ def help_page(key, uid=None):
         return (*help_hub(uid), None)
     title, _blurb, body = sec
     kb = InlineKeyboardMarkup([[Btn("🧭 All sections", callback_data="help:menu"), Btn("🏠 Start", callback_data="help:home")]])
-    return help_fill(f"{title}\n\n{body.strip()}"), kb, ParseMode.HTML
+    return safe_html(help_fill(f"{title}\n\n{body.strip()}")), kb, ParseMode.HTML
 
 
 # every command the handlers answer to (primary + aliases), lowercase, without the slash;
@@ -856,7 +877,7 @@ async def start(_, m):
 async def help_cmd(_, m):
     """The manual: a hub of section buttons - or /help all for everything in one go."""
     if arg_text(m).strip().lower() in ("all", "full"):
-        return await reply_long(m, HELP)
+        return await reply_long(m, HELP_PLAIN)
     text, kb = help_hub(m.from_user.id)
     await m.reply(text, reply_markup=kb)
 
@@ -1396,7 +1417,7 @@ def admin_overview_text():
             name = ("@" + who["username"]) if who.get("username") else (who.get("name") or str(u))
             lines.append(f"   • {name}: {n} uploads, {human(b)}")
     lines.append("\n/admin users · /admin user <id> · /admin ban|unban <id> · /admin broadcast <text> · or the Admin tab in /app")
-    return "\n".join(lines)
+    return safe_html("\n".join(lines))
 
 
 def admin_users_text():
@@ -1412,7 +1433,7 @@ def admin_users_text():
         lines.append(f"{'⛔' if r.get('banned') else '•'} <b>{html.escape(who)}</b> ({r['uid']})")
         lines.append(f"   {n} uploads · {human(b)} · last seen {seen}")
     lines.append("\nDetail: /admin user <id> · ban: /admin ban <id>")
-    return "\n".join(lines)
+    return safe_html("\n".join(lines))
 
 
 def admin_user_text(uid):
@@ -2225,7 +2246,7 @@ async def on_callback(_, cq):
         if arg == "home":
             text, kb, pm = welcome_text(cq.from_user.first_name or ""), start_kb(), ParseMode.HTML
         elif arg == "all":
-            return await reply_long(msg, HELP)
+            return await reply_long(msg, HELP_PLAIN)
         else:
             text, kb, pm = help_page(arg, uid)
         try:

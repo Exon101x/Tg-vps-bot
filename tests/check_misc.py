@@ -121,6 +121,16 @@ ok({"help:menu", "pl:plans", "pl:vps", "pl:sub"} <= set(flat(bot.start_kb())),
    "the /start card links the manual hub, plans, my VPS and my plan")
 ok("<b>" in bot.welcome_text("") and "··" in bot.welcome_text(""),
    "the /start card uses bold headers and dotted alignment")
+files_page, vps_page = bot.help_page("files", 42)[0], bot.help_page("vps", 42)[0]
+ok("&lt;path&gt;" in files_page and "<path>" not in files_page
+   and "&lt;cmd&gt;" in vps_page and "<cmd>" not in vps_page,
+   "section pages escape the <path>/<cmd> placeholders - an unknown tag makes Telegram drop the message")
+bot.store.touch_user(5, "tester", "tester")  # the users card needs one row to draw its footer
+ok("&lt;id&gt;" in bot.admin_overview_text() and "<id>" not in bot.admin_overview_text()
+   and "&lt;id&gt;" in bot.admin_users_text() and "<id>" not in bot.admin_users_text(),
+   "the admin cards escape <id> too, so the panel actually sends")
+ok("<b>" not in bot.HELP_PLAIN and "/help" in bot.HELP_PLAIN and bot.REPO_URL in bot.HELP_PLAIN,
+   "/help all is plain text: no literal <b> tags in the one-message manual")
 
 # ---------------------------------------------------------------- command UX refinements
 known = bot.all_commands()
